@@ -1362,19 +1362,19 @@ OPENSEA_TRANSPORT_API void get_Device_Strings_For_Display(const tDevice* M_NONNU
                                                           const char* M_NONNULL* M_NONNULL serialString,
                                                           const char* M_NONNULL* M_NONNULL fwString)
 {
-    *modelString  = device->drive_info.product_identification;
-    *serialString = device->drive_info.serialNumber;
-    *fwString     = device->drive_info.product_revision;
-    if (device->drive_info.bridge_info.isValid && device->drive_info.bridge_info.childDriveMN[0] != '\0')
+    *modelString  = return_Device_Product_ID(device);
+    *serialString = return_Device_Serial_Number(device);
+    *fwString     = return_Device_Product_Revision(device);
+    if (device->drive_info.bridge_info.isValid && return_Device_Child_Product_ID(device)[0] != '\0')
     {
-        *modelString = device->drive_info.bridge_info.childDriveMN;
-        if (device->drive_info.bridge_info.childDriveSN[0] != '\0')
+        *modelString = return_Device_Child_Product_ID(device);
+        if (return_Device_Child_Serial_Number(device)[0] != '\0')
         {
-            *serialString = device->drive_info.bridge_info.childDriveSN;
+            *serialString = return_Device_Child_Serial_Number(device);
         }
-        if (device->drive_info.bridge_info.childDriveFW[0] != '\0')
+        if (return_Device_Child_Product_Revision(device)[0] != '\0')
         {
-            *fwString = device->drive_info.bridge_info.childDriveFW;
+            *fwString = return_Device_Child_Product_Revision(device);
         }
     }
 }
@@ -1723,38 +1723,22 @@ static void set_IEEE_OUI(uint32_t* ieeeOUI, const tDevice* device, bool USBchild
 
 M_PARAM_RO(1)
 M_NULL_TERM_STRING(1)
+M_NODISCARD
 OPENSEA_TRANSPORT_API bool is_Maxtor_String(const char* M_NONNULL string)
 {
     bool   isMaxtor  = false;
-    size_t maxtorLen = safe_strlen("MAXTOR");
-    size_t stringLen = safe_strlen(string);
-    if (stringLen > 0)
+    if (string && safe_strlen(string) > 0)
     {
-        char* localString = M_REINTERPRET_CAST(char*, safe_calloc(stringLen + 1, sizeof(char)));
-        if (localString == M_NULLPTR)
-        {
-            perror("calloc failure");
-            return false;
-        }
-        if (0 != safe_strcpy(localString, stringLen + 1, string))
-            M_UNLIKELY
-            {
-                perror("Error copying string");
-                safe_free(&localString);
-                return false;
-            }
-        localString[stringLen] = '\0';
-        convert_String_To_Upper_Case(localString);
-        if (safe_strlen(localString) >= maxtorLen && strncmp(localString, "MAXTOR", maxtorLen) == 0)
+        if (strncasecmp(string, "MAXTOR", safe_strlen("MAXTOR")) == 0)
         {
             isMaxtor = true;
         }
-        safe_free(&localString);
     }
     return isMaxtor;
 }
 
 M_PARAM_RO(1)
+M_NODISCARD
 OPENSEA_TRANSPORT_API bool is_Maxtor(const tDevice* M_NONNULL device, bool USBchildDrive)
 {
     bool     isMaxtor = false;
@@ -1783,17 +1767,17 @@ OPENSEA_TRANSPORT_API bool is_Maxtor(const tDevice* M_NONNULL device, bool USBch
         if (get_Device_InterfaceType(device) == USB_INTERFACE ||
             (get_Device_InterfaceType(device) == SCSI_INTERFACE && get_Device_DriveType(device) != ATA_DRIVE))
         {
-            isMaxtor = is_Maxtor_String(device->drive_info.T10_vendor_ident);
+            isMaxtor = is_Maxtor_String(return_Device_Vendor_ID(device));
         }
         // if still false (ata drive should be), then check the model number
         if (!isMaxtor)
         {
-            isMaxtor = is_Maxtor_String(device->drive_info.product_identification);
+            isMaxtor = is_Maxtor_String(return_Device_Product_ID(device));
             // if after a model number check, the result is still false and it's USB, we need to check the child drive
             // information just to be certain
             if (!isMaxtor && get_Device_InterfaceType(device) == USB_INTERFACE)
             {
-                isMaxtor = is_Maxtor_String(device->drive_info.bridge_info.childDriveMN);
+                isMaxtor = is_Maxtor_String(return_Device_Child_Product_ID(device));
             }
         }
     }
@@ -1801,65 +1785,35 @@ OPENSEA_TRANSPORT_API bool is_Maxtor(const tDevice* M_NONNULL device, bool USBch
 }
 
 M_PARAM_RO(1)
+M_NODISCARD
 OPENSEA_TRANSPORT_API bool is_Seagate_VendorID(const tDevice* M_NONNULL device)
 {
     bool   isSeagate  = false;
-    size_t seagateLen = safe_strlen("SEAGATE");
-    size_t stringLen  = safe_strlen(device->drive_info.T10_vendor_ident);
-    if (stringLen > 0)
+    if (strncasecmp(return_Device_Vendor_ID(device), "SEAGATE", safe_strlen("SEAGATE")) == 0)
     {
-        char* localString = M_REINTERPRET_CAST(char*, safe_calloc(stringLen + 1, sizeof(char)));
-        if (localString == M_NULLPTR)
-        {
-            perror("calloc failure");
-            return false;
-        }
-        if (0 != safe_strcpy(localString, stringLen + 1, device->drive_info.T10_vendor_ident))
-            M_UNLIKELY
-            {
-                perror("Error copying vendor identification for checking vendor");
-            }
-        localString[stringLen] = '\0';
-        convert_String_To_Upper_Case(localString);
-        if (safe_strlen(localString) >= seagateLen && strncmp(localString, "SEAGATE", seagateLen) == 0)
-        {
-            isSeagate = true;
-        }
-        safe_free(&localString);
+        isSeagate = true;
     }
     return isSeagate;
 }
 
+M_PARAM_RO(1)
+M_NODISCARD
+M_NULL_TERM_STRING(1)
 OPENSEA_TRANSPORT_API bool is_Seagate_MN(const char* M_NONNULL string)
 {
     bool   isSeagate  = false;
-    size_t seagateLen = safe_strlen("ST");
-    size_t stringLen  = safe_strlen(string);
-    if (stringLen > 0)
+    if (string != M_NULLPTR && safe_strlen(string) > 0)
     {
-        char* localString = M_REINTERPRET_CAST(char*, safe_calloc(stringLen + 1, sizeof(char)));
-        if (localString == M_NULLPTR)
-        {
-            perror("calloc failure");
-            return false;
-        }
-        if (0 != safe_strcpy(localString, stringLen + 1, string))
-            M_UNLIKELY
-            {
-                perror("Error copying string to check");
-            }
-        localString[stringLen] = '\0';
-        // convert_String_To_Upper_Case(localString);//Removing uppercase converstion, thus making this a case sensitive
-        // comparison to fix issues with other non-Seagate products being detected as Seagate.
-        if (safe_strlen(localString) >= seagateLen && strncmp(localString, "ST", seagateLen) == 0)
+        if (strncmp(string, "ST", safe_strlen("ST")) == 0)
         {
             isSeagate = true;
         }
-        safe_free(&localString);
     }
     return isSeagate;
 }
 
+M_PARAM_RO(1)
+M_NODISCARD
 OPENSEA_TRANSPORT_API bool is_Seagate(const tDevice* M_NONNULL device, bool USBchildDrive)
 {
     bool     isSeagate = false;
@@ -1915,18 +1869,21 @@ OPENSEA_TRANSPORT_API bool is_Seagate(const tDevice* M_NONNULL device, bool USBc
         // if still false (ata drive should be), then check the model number
         if (!isSeagate)
         {
-            isSeagate = is_Seagate_MN(device->drive_info.product_identification);
+            isSeagate = is_Seagate_MN(return_Device_Product_ID(device));
             // if after a model number check, the result is still false and it's USB, we need to check the child drive
             // information just to be certain
             if (!isSeagate && get_Device_InterfaceType(device) == USB_INTERFACE)
             {
-                isSeagate = is_Seagate_MN(device->drive_info.bridge_info.childDriveMN);
+                isSeagate = is_Seagate_MN(return_Device_Child_Product_ID(device));
             }
         }
     }
     return isSeagate;
 }
 
+M_PARAM_RO(1)
+M_NODISCARD
+M_NULL_TERM_STRING(1)
 OPENSEA_TRANSPORT_API bool is_Conner_Model_Number(const char* M_NONNULL mn)
 {
     bool isConner = false;
@@ -1939,34 +1896,20 @@ OPENSEA_TRANSPORT_API bool is_Conner_Model_Number(const char* M_NONNULL mn)
     return isConner;
 }
 
+M_PARAM_RO(1)
+M_NODISCARD
 OPENSEA_TRANSPORT_API bool is_Conner_VendorID(const tDevice* M_NONNULL device)
 {
     bool   isConner  = false;
-    size_t connerLen = safe_strlen("CONNER");
-    size_t stringLen = safe_strlen(device->drive_info.T10_vendor_ident);
-    if (stringLen > 0)
+    if (strncmp(return_Device_Vendor_ID(device), "CONNER", safe_strlen("CONNER")) == 0)
     {
-        char* localString = M_REINTERPRET_CAST(char*, safe_calloc(stringLen + 1, sizeof(char)));
-        if (localString == M_NULLPTR)
-        {
-            perror("calloc failure");
-            return false;
-        }
-        if (0 != safe_strcpy(localString, stringLen + 1, device->drive_info.T10_vendor_ident))
-            M_UNLIKELY
-            {
-                perror("Error copying vendor identification for checking vendor");
-            }
-        localString[stringLen] = '\0';
-        if (safe_strlen(localString) >= connerLen && strncmp(localString, "CONNER", connerLen) == 0)
-        {
-            isConner = true;
-        }
-        safe_free(&localString);
+        isConner = true;
     }
     return isConner;
 }
 
+M_PARAM_RO(1)
+M_NODISCARD
 OPENSEA_TRANSPORT_API bool is_Connor(const tDevice* M_NONNULL device, bool USBchildDrive)
 {
     if (get_Device_DriveType(device) == SCSI_DRIVE)
@@ -1977,171 +1920,96 @@ OPENSEA_TRANSPORT_API bool is_Connor(const tDevice* M_NONNULL device, bool USBch
     {
         if (USBchildDrive)
         {
-            return is_Conner_Model_Number(device->drive_info.bridge_info.childDriveMN);
+            return is_Conner_Model_Number(return_Device_Child_Product_ID(device));
         }
         else
         {
-            bool result = is_Conner_Model_Number(device->drive_info.product_identification);
+            bool result = is_Conner_Model_Number(return_Device_Product_ID(device));
             if (!result && get_Device_InterfaceType(device) == USB_INTERFACE && !USBchildDrive)
             {
-                return is_Conner_Model_Number(device->drive_info.bridge_info.childDriveMN);
+                return is_Conner_Model_Number(return_Device_Child_Product_ID(device));
             }
             return result;
         }
     }
 }
 
+M_PARAM_RO(1)
+M_NODISCARD
 OPENSEA_TRANSPORT_API bool is_CDC_VendorID(const tDevice* M_NONNULL device)
 {
     bool isCDC = false;
-    if (get_bit_range_uint8(device->drive_info.scsiVpdData.inquiryData[0], 4, 0) == 0)
+    if (get_bit_range_uint8(device->drive_info.scsiVpdData.inquiryData[0], 4, 0) == 0) // SCSI device type
     {
-        size_t cdcLen    = safe_strlen("CDC");
-        size_t stringLen = safe_strlen(device->drive_info.T10_vendor_ident);
-        if (stringLen > 0)
+        if (strncmp(return_Device_Vendor_ID(device), "CDC", safe_strlen("CDC")) == 0)
         {
-            char* localString = M_REINTERPRET_CAST(char*, safe_calloc(stringLen + 1, sizeof(char)));
-            if (localString == M_NULLPTR)
-            {
-                perror("calloc failure");
-                return false;
-            }
-            if (0 != safe_strcpy(localString, stringLen + 1, device->drive_info.T10_vendor_ident))
-                M_UNLIKELY
-                {
-                    perror("Error copying vendor identification for checking vendor");
-                }
-            localString[stringLen] = '\0';
-            if (safe_strlen(localString) >= cdcLen && strncmp(localString, "CDC", cdcLen) == 0)
-            {
-                isCDC = true;
-            }
-            safe_free(&localString);
+            isCDC = true;
         }
     }
     return isCDC;
 }
 
+M_PARAM_RO(1)
+M_NODISCARD
 OPENSEA_TRANSPORT_API bool is_DEC_VendorID(const tDevice* M_NONNULL device)
 {
     bool isDEC = false;
     if (get_bit_range_uint8(device->drive_info.scsiVpdData.inquiryData[0], 4, 0) == 0)
     {
-        size_t cdcLen    = safe_strlen("DEC");
-        size_t stringLen = safe_strlen(device->drive_info.T10_vendor_ident);
-        if (stringLen > 0)
+        if (strncmp(return_Device_Vendor_ID(device), "DEC", safe_strlen("DEC")) == 0)
         {
-            char* localString = M_REINTERPRET_CAST(char*, safe_calloc(stringLen + 1, sizeof(char)));
-            if (localString == M_NULLPTR)
-            {
-                perror("calloc failure");
-                return false;
-            }
-            if (0 != safe_strcpy(localString, stringLen + 1, device->drive_info.T10_vendor_ident))
-                M_UNLIKELY
-                {
-                    perror("Error copying vendor identification for checking vendor");
-                }
-            localString[stringLen] = '\0';
-            if (safe_strlen(localString) >= cdcLen && strncmp(localString, "DEC", cdcLen) == 0)
-            {
-                isDEC = true;
-            }
-            safe_free(&localString);
+            isDEC = true;
         }
     }
     return isDEC;
 }
 
+M_PARAM_RO(1)
+M_NODISCARD
 OPENSEA_TRANSPORT_API bool is_MiniScribe_VendorID(const tDevice* M_NONNULL device)
 {
     bool   isMiniscribe  = false;
-    size_t miniscribeLen = safe_strlen("MINSCRIB");
-    size_t stringLen     = safe_strlen(device->drive_info.T10_vendor_ident);
-    if (stringLen > 0)
+    if (strncmp(return_Device_Vendor_ID(device), "MINSCRIB", safe_strlen("MINSCRIB")) == 0)
     {
-        char* localString = M_REINTERPRET_CAST(char*, safe_calloc(stringLen + 1, sizeof(char)));
-        if (localString == M_NULLPTR)
-        {
-            perror("calloc failure");
-            return false;
-        }
-        if (0 != safe_strcpy(localString, stringLen + 1, device->drive_info.T10_vendor_ident))
-            M_UNLIKELY
-            {
-                perror("Error copying vendor identification for checking vendor");
-            }
-        localString[stringLen] = '\0';
-        if (safe_strlen(localString) >= miniscribeLen && strncmp(localString, "MINSCRIB", miniscribeLen) == 0)
-        {
-            isMiniscribe = true;
-        }
-        safe_free(&localString);
+        isMiniscribe = true;
     }
     return isMiniscribe;
 }
 
+M_PARAM_RO(1)
+M_NODISCARD
 OPENSEA_TRANSPORT_API bool is_Quantum_VendorID(const tDevice* M_NONNULL device)
 {
     bool isQuantum = false;
     if (get_bit_range_uint8(device->drive_info.scsiVpdData.inquiryData[0], 4, 0) ==
         0) // must be direct access block device for HDD
     {
-        size_t quantumLen = safe_strlen("QUANTUM");
-        size_t stringLen  = safe_strlen(device->drive_info.T10_vendor_ident);
-        if (stringLen > 0)
-        {
-            char* localString = M_REINTERPRET_CAST(char*, safe_calloc(stringLen + 1, sizeof(char)));
-            if (localString == M_NULLPTR)
-            {
-                perror("calloc failure");
-                return false;
-            }
-            if (0 != safe_strcpy(localString, stringLen + 1, device->drive_info.T10_vendor_ident))
-                M_UNLIKELY
-                {
-                    perror("Error copying vendor identification for checking vendor");
-                }
-            localString[stringLen] = '\0';
-            if (safe_strlen(localString) >= quantumLen && strncmp(localString, "QUANTUM", quantumLen) == 0)
-            {
-                isQuantum = true;
-            }
-            safe_free(&localString);
-        }
-    }
-    return isQuantum;
-}
-
-OPENSEA_TRANSPORT_API bool is_Quantum_Model_Number(const char* M_NONNULL string)
-{
-    bool   isQuantum  = false;
-    size_t quantumLen = safe_strlen("Quantum");
-    size_t stringLen  = safe_strlen(string);
-    if (stringLen > 0)
-    {
-        char* localString = M_REINTERPRET_CAST(char*, safe_calloc(stringLen + 1, sizeof(char)));
-        if (localString == M_NULLPTR)
-        {
-            perror("calloc failure");
-            return false;
-        }
-        if (0 != safe_strcpy(localString, stringLen + 1, string))
-            M_UNLIKELY
-            {
-                perror("Error copying string to check");
-            }
-        localString[stringLen] = '\0';
-        if (safe_strlen(localString) >= quantumLen &&
-            (strncmp(localString, "Quantum", quantumLen) == 0 || strncmp(localString, "QUANTUM", quantumLen) == 0))
+        if (strncmp(return_Device_Vendor_ID(device), "QUANTUM", safe_strlen("QUANTUM")) == 0)
         {
             isQuantum = true;
         }
-        safe_free(&localString);
     }
     return isQuantum;
 }
 
+M_PARAM_RO(1)
+M_NODISCARD
+M_NULL_TERM_STRING(1)
+OPENSEA_TRANSPORT_API bool is_Quantum_Model_Number(const char* M_NONNULL string)
+{
+    bool   isQuantum  = false;
+    if (string != M_NULLPTR && safe_strlen(string) > 0)
+    {
+        if (strncasecmp(string, "Quantum", safe_strlen("Quantum")) == 0)
+        {
+            isQuantum = true;
+        }
+    }
+    return isQuantum;
+}
+
+M_PARAM_RO(1)
+M_NODISCARD
 OPENSEA_TRANSPORT_API bool is_Quantum(const tDevice* M_NONNULL device, bool USBchildDrive)
 {
     if (get_Device_DriveType(device) == SCSI_DRIVE)
@@ -2152,7 +2020,7 @@ OPENSEA_TRANSPORT_API bool is_Quantum(const tDevice* M_NONNULL device, bool USBc
     {
         if (USBchildDrive)
         {
-            return is_Quantum_Model_Number(device->drive_info.bridge_info.childDriveMN);
+            return is_Quantum_Model_Number(return_Device_Child_Product_ID(device));
         }
         else
         {
@@ -2160,90 +2028,58 @@ OPENSEA_TRANSPORT_API bool is_Quantum(const tDevice* M_NONNULL device, bool USBc
             if (get_bit_range_uint8(device->drive_info.scsiVpdData.inquiryData[0], 4, 0) ==
                 0) // must be direct access block device for HDD
             {
-                result = is_Quantum_Model_Number(device->drive_info.product_identification);
+                result = is_Quantum_Model_Number(return_Device_Product_ID(device));
             }
             if (!result && get_Device_InterfaceType(device) == USB_INTERFACE && !USBchildDrive)
             {
-                return is_Quantum_Model_Number(device->drive_info.bridge_info.childDriveMN);
+                return is_Quantum_Model_Number(return_Device_Child_Product_ID(device));
             }
             return result;
         }
     }
 }
 
+M_PARAM_RO(1)
+M_NODISCARD
 OPENSEA_TRANSPORT_API bool is_PrarieTek_VendorID(const tDevice* M_NONNULL device)
 {
     bool isPrarieTek = false;
     if (get_bit_range_uint8(device->drive_info.scsiVpdData.inquiryData[0], 4, 0) ==
         0) // must be direct access block device for HDD
     {
-        size_t prarieTekLen = safe_strlen("PRAIRIE");
-        size_t stringLen    = safe_strlen(device->drive_info.T10_vendor_ident);
-        if (stringLen > 0)
+        if (strncmp(return_Device_Vendor_ID(device), "PRAIRIE", safe_strlen("PRAIRIE")) == 0)
         {
-            char* localString = M_REINTERPRET_CAST(char*, safe_calloc(stringLen + 1, sizeof(char)));
-            if (localString == M_NULLPTR)
-            {
-                perror("calloc failure");
-                return false;
-            }
-            if (0 != safe_strcpy(localString, stringLen + 1, device->drive_info.T10_vendor_ident))
-                M_UNLIKELY
-                {
-                    perror("Error copying vendor identification for checking vendor");
-                }
-            localString[stringLen] = '\0';
-            if (safe_strlen(localString) >= prarieTekLen && strncmp(localString, "PRAIRIE", prarieTekLen) == 0)
-            {
-                isPrarieTek = true;
-            }
-            safe_free(&localString);
+            isPrarieTek = true;
         }
     }
     return isPrarieTek;
 }
 
 M_PARAM_RO(1)
+M_NODISCARD
 OPENSEA_TRANSPORT_API bool is_LaCie(const tDevice* M_NONNULL device)
 {
     bool isLaCie = false;
     if ((get_Device_InterfaceType(device) == NVME_INTERFACE) &&
         (device->drive_info.adapter_info.vendorID == LACIE_VENDOR_ID))
     {
-        return true;
+        isLaCie = true;
     }
     else
     {
         // LaCie drives do not have a IEEE OUI, so the only way we know it's LaCie is to check the VendorID field
         // reported by the device
-        size_t lacieLen  = safe_strlen("LACIE");
-        size_t stringLen = safe_strlen(device->drive_info.T10_vendor_ident);
-        if (stringLen > 0)
+        if (strncasecmp(return_Device_Vendor_ID(device), "LACIE", safe_strlen("LACIE")) == 0)
         {
-            char* vendorID = M_REINTERPRET_CAST(char*, safe_calloc(stringLen + 1, sizeof(char)));
-            if (vendorID == M_NULLPTR)
-            {
-                perror("calloc failure");
-                return MEMORY_FAILURE;
-            }
-            if (0 != safe_strcpy(vendorID, stringLen + 1, device->drive_info.T10_vendor_ident))
-            {
-                perror("Error copying vendor identification for checking LaCie");
-            }
-            vendorID[stringLen] = '\0';
-            convert_String_To_Upper_Case(vendorID);
-            if (safe_strlen(vendorID) >= lacieLen && strncmp(vendorID, "LACIE", lacieLen) == 0)
-            {
-                isLaCie = true;
-            }
-            safe_free(&vendorID);
+            isLaCie = true;
         }
     }
     return isLaCie;
 }
 
 // USB, firewire, thunderbolt, etc
-OPENSEA_TRANSPORT_API void seagate_External_SN_Cleanup(char** M_NONNULL sn, size_t snlen)
+M_PARAM_RW(1)
+OPENSEA_TRANSPORT_API void seagate_External_SN_Cleanup(char* M_NONNULL* M_NONNULL sn, size_t snlen)
 {
     if (sn != M_NULLPTR && *sn != M_NULLPTR)
     {
@@ -2382,31 +2218,15 @@ OPENSEA_TRANSPORT_API void seagate_External_SN_Cleanup(char** M_NONNULL sn, size
     }
 }
 
+M_PARAM_RO(1)
+M_NODISCARD
+M_NULL_TERM_STRING(1)
 OPENSEA_TRANSPORT_API bool is_Samsung_String(const char* M_NONNULL string)
 {
     bool   isSamsung  = false;
-    size_t samsungLen = safe_strlen("SAMSUNG");
-    size_t stringLen  = safe_strlen(string);
-    if (stringLen > 0)
+    if (strncasecmp(string, "SAMSUNG", safe_strlen("SAMSUNG")) == 0)
     {
-        char* localString = M_REINTERPRET_CAST(char*, safe_calloc(stringLen + 1, sizeof(char)));
-        if (localString == M_NULLPTR)
-        {
-            perror("calloc failure");
-            return false;
-        }
-        if (0 != safe_strcpy(localString, stringLen + 1, string))
-            M_UNLIKELY
-            {
-                perror("Error copying string to check");
-            }
-        localString[stringLen] = '\0';
-        convert_String_To_Upper_Case(localString);
-        if (safe_strlen(localString) >= samsungLen && strncmp(localString, "SAMSUNG", samsungLen) == 0)
-        {
-            isSamsung = true;
-        }
-        safe_free(&localString);
+        isSamsung = true;
     }
     return isSamsung;
 }
@@ -2449,23 +2269,25 @@ OPENSEA_TRANSPORT_API bool is_Samsung_HDD(const tDevice* M_NONNULL device, bool 
         if (get_Device_InterfaceType(device) == USB_INTERFACE ||
             (get_Device_InterfaceType(device) == SCSI_INTERFACE && get_Device_DriveType(device) != ATA_DRIVE))
         {
-            isSamsung = is_Samsung_String(device->drive_info.T10_vendor_ident);
+            isSamsung = is_Samsung_String(return_Device_Vendor_ID(device));
         }
         // if still false (ata drive should be), then check the model number
         if (!isSamsung)
         {
-            isSamsung = is_Samsung_String(device->drive_info.product_identification);
+            isSamsung = is_Samsung_String(return_Device_Product_ID(device));
             // if after a model number check, the result is still false and it's USB, we need to check the child drive
             // information just to be certain
             if (!isSamsung && get_Device_InterfaceType(device) == USB_INTERFACE)
             {
-                isSamsung = is_Samsung_String(device->drive_info.bridge_info.childDriveMN);
+                isSamsung = is_Samsung_String(return_Device_Child_Product_ID(device));
             }
         }
     }
     return isSamsung;
 }
 
+M_PARAM_RO(1)
+M_NODISCARD
 OPENSEA_TRANSPORT_API bool is_Seagate_Model_Vendor_A(const tDevice* M_NONNULL device)
 {
     bool isSeagateVendorA = false;
@@ -2474,9 +2296,9 @@ OPENSEA_TRANSPORT_API bool is_Seagate_Model_Vendor_A(const tDevice* M_NONNULL de
         const char* vendorAModel1 = "S650DC";
         const char* vendorAModel2 = "S630DC";
         const char* vendorAModel3 = "S610DC";
-        if (strncmp(vendorAModel1, device->drive_info.product_identification, safe_strlen(vendorAModel1)) == 0 ||
-            strncmp(vendorAModel2, device->drive_info.product_identification, safe_strlen(vendorAModel2)) == 0 ||
-            strncmp(vendorAModel3, device->drive_info.product_identification, safe_strlen(vendorAModel3)) == 0)
+        if (strncmp(vendorAModel1, return_Device_Product_ID(device), safe_strlen(vendorAModel1)) == 0 ||
+            strncmp(vendorAModel2, return_Device_Product_ID(device), safe_strlen(vendorAModel2)) == 0 ||
+            strncmp(vendorAModel3, return_Device_Product_ID(device), safe_strlen(vendorAModel3)) == 0)
         {
             isSeagateVendorA = true;
         }
@@ -2484,6 +2306,8 @@ OPENSEA_TRANSPORT_API bool is_Seagate_Model_Vendor_A(const tDevice* M_NONNULL de
     return isSeagateVendorA;
 }
 
+M_PARAM_RO(1)
+M_NODISCARD
 OPENSEA_TRANSPORT_API bool is_Vendor_A(const tDevice* M_NONNULL device, bool USBchildDrive)
 {
     bool     isVendorA = false;
@@ -2515,29 +2339,31 @@ OPENSEA_TRANSPORT_API bool is_Vendor_A(const tDevice* M_NONNULL device, bool USB
         // if (get_Device_InterfaceType(device) == USB_INTERFACE || (get_Device_InterfaceType(device)==
         // SCSI_INTERFACE && get_Device_DriveType(device) != ATA_DRIVE))
         //{
-        //     isVendorA = is_Vendor_A_String(device->drive_info.T10_vendor_ident);
+        //     isVendorA = is_Vendor_A_String(return_Device_Vendor_ID(device));
         // }
         // if still false (ata drive should be), then check the model number
         // if (!isVendorA)
         //{
-        //    isVendorA = is_Vendor_A_String(device->drive_info.product_identification);
+        //    isVendorA = is_Vendor_A_String(return_Device_Product_ID(device));
         //     //if after a model number check, the result is still false and it's USB, we need to check the child drive
         //     information just to be certain if (!isVendorA && get_Device_InterfaceType(device) == USB_INTERFACE)
         //     {
-        //         isVendorA = is_Vendor_A_String(device->drive_info.bridge_info.childDriveMN);
+        //         isVendorA = is_Vendor_A_String(return_Device_Child_Product_ID(device));
         //     }
         // }
     }
     return isVendorA;
 }
 
+M_PARAM_RO(1)
+M_NODISCARD
 OPENSEA_TRANSPORT_API eIronwolf_NAS_Drive is_Ironwolf_NAS_Drive(const tDevice* M_NONNULL device, bool USBchildDrive)
 {
     eIronwolf_NAS_Drive isIronWolfNASDrive = NON_IRONWOLF_NAS_DRIVE;
-    const char*         modelNumber        = &device->drive_info.product_identification[0];
+    const char*         modelNumber        = return_Device_Product_ID(device);
     if (USBchildDrive)
     {
-        modelNumber = &device->drive_info.bridge_info.childDriveMN[0];
+        modelNumber = &return_Device_Child_Product_ID(device)[0];
     }
 
     if (safe_strlen(modelNumber))
@@ -2565,13 +2391,15 @@ OPENSEA_TRANSPORT_API eIronwolf_NAS_Drive is_Ironwolf_NAS_Drive(const tDevice* M
     return isIronWolfNASDrive;
 }
 
+M_PARAM_RO(1)
+M_NODISCARD
 OPENSEA_TRANSPORT_API eFirecuda_Drive is_Firecuda_Drive(const tDevice* M_NONNULL device, bool USBchildDrive)
 {
     eFirecuda_Drive isFirecudaDrive = NON_FIRECUDA_DRIVE;
-    const char*     modelNumber     = &device->drive_info.product_identification[0];
+    const char*     modelNumber     = return_Device_Product_ID(device);
     if (USBchildDrive)
     {
-        modelNumber = &device->drive_info.bridge_info.childDriveMN[0];
+        modelNumber = return_Device_Child_Product_ID(device);
     }
 
     if (safe_strlen(modelNumber))
@@ -2598,13 +2426,15 @@ OPENSEA_TRANSPORT_API eFirecuda_Drive is_Firecuda_Drive(const tDevice* M_NONNULL
     return isFirecudaDrive;
 }
 
+M_PARAM_RO(1)
+M_NODISCARD
 OPENSEA_TRANSPORT_API eSkyhawk_Drive is_Skyhawk_Drive(const tDevice* M_NONNULL device, bool USBchildDrive)
 {
     eSkyhawk_Drive isSkyhawkDrive = NON_SKYHAWK_DRIVE;
-    const char*    modelNumber    = &device->drive_info.product_identification[0];
+    const char*    modelNumber    = return_Device_Product_ID(device);
     if (USBchildDrive)
     {
-        modelNumber = &device->drive_info.bridge_info.childDriveMN[0];
+        modelNumber = return_Device_Child_Product_ID(device);
     }
 
     if (safe_strlen(modelNumber))
@@ -2629,13 +2459,15 @@ OPENSEA_TRANSPORT_API eSkyhawk_Drive is_Skyhawk_Drive(const tDevice* M_NONNULL d
     return isSkyhawkDrive;
 }
 
+M_PARAM_RO(1)
+M_NODISCARD
 OPENSEA_TRANSPORT_API bool is_Nytro_Drive(const tDevice* M_NONNULL device, bool USBchildDrive)
 {
     bool        isNytroDrive = false;
-    const char* modelNumber  = &device->drive_info.product_identification[0];
+    const char* modelNumber  = return_Device_Product_ID(device);
     if (USBchildDrive)
     {
-        modelNumber = &device->drive_info.bridge_info.childDriveMN[0];
+        modelNumber = return_Device_Child_Product_ID(device);
     }
 
     if (safe_strlen(modelNumber))
@@ -2662,13 +2494,15 @@ OPENSEA_TRANSPORT_API bool is_Nytro_Drive(const tDevice* M_NONNULL device, bool 
     return isNytroDrive;
 }
 
+M_PARAM_RO(1)
+M_NODISCARD
 OPENSEA_TRANSPORT_API bool is_Exos_Drive(const tDevice* M_NONNULL device, bool USBchildDrive)
 {
     bool        isExosDrive = false;
-    const char* modelNumber = &device->drive_info.product_identification[0];
+    const char* modelNumber = return_Device_Product_ID(device);
     if (USBchildDrive)
     {
-        modelNumber = &device->drive_info.bridge_info.childDriveMN[0];
+        modelNumber = return_Device_Child_Product_ID(device);
     }
 
     if (safe_strlen(modelNumber))
@@ -2690,13 +2524,15 @@ OPENSEA_TRANSPORT_API bool is_Exos_Drive(const tDevice* M_NONNULL device, bool U
     return isExosDrive;
 }
 
+M_PARAM_RO(1)
+M_NODISCARD
 OPENSEA_TRANSPORT_API bool is_Barracuda_Drive(const tDevice* M_NONNULL device, bool USBchildDrive)
 {
     bool        isBarracudaDrive = false;
-    const char* modelNumber      = &device->drive_info.product_identification[0];
+    const char* modelNumber      = return_Device_Product_ID(device);
     if (USBchildDrive)
     {
-        modelNumber = &device->drive_info.bridge_info.childDriveMN[0];
+        modelNumber = return_Device_Child_Product_ID(device);
     }
 
     if (safe_strlen(modelNumber))
@@ -2720,27 +2556,37 @@ OPENSEA_TRANSPORT_API bool is_Barracuda_Drive(const tDevice* M_NONNULL device, b
     return isBarracudaDrive;
 }
 
+M_PARAM_RO(1)
+M_NODISCARD
+M_NULL_TERM_STRING(1)
+static bool is_Seagate_MN_Vendor_B_String(const char* M_NONNULL string)
+{
+    bool isSeagateVendor = false;
+    if (string != M_NULLPTR)
+    {
+        if (strcmp(string, "Nytro100 ZA128CM0001") == 0 ||
+                strcmp(string, "Nytro100 ZA256CM0001") == 0 ||
+                strcmp(string, "Nytro100 ZA512CM0001") == 0)
+        {
+            isSeagateVendor = true;
+        }
+    }
+    return isSeagateVendor;
+}
+
+M_PARAM_RO(1)
+M_NODISCARD
 OPENSEA_TRANSPORT_API bool is_Seagate_Model_Number_Vendor_B(const tDevice* M_NONNULL device, bool USBchildDrive)
 {
     bool isSeagateVendor = false;
     // we need to check the model number for the ones used on the Vendor products
     if (USBchildDrive)
     {
-        if (strcmp(device->drive_info.bridge_info.childDriveMN, "Nytro100 ZA128CM0001") == 0 ||
-            strcmp(device->drive_info.bridge_info.childDriveMN, "Nytro100 ZA256CM0001") == 0 ||
-            strcmp(device->drive_info.bridge_info.childDriveMN, "Nytro100 ZA512CM0001") == 0)
-        {
-            isSeagateVendor = true;
-        }
+        isSeagateVendor = is_Seagate_MN_Vendor_B_String(return_Device_Child_Product_ID(device));
     }
     else
     {
-        if (strcmp(device->drive_info.product_identification, "Nytro100 ZA128CM0001") == 0 ||
-            strcmp(device->drive_info.product_identification, "Nytro100 ZA256CM0001") == 0 ||
-            strcmp(device->drive_info.product_identification, "Nytro100 ZA512CM0001") == 0)
-        {
-            isSeagateVendor = true;
-        }
+        isSeagateVendor = is_Seagate_MN_Vendor_B_String(return_Device_Product_ID(device));
         if (!isSeagateVendor)
         {
             return (is_Seagate_Model_Number_Vendor_B(device, true));
@@ -2749,6 +2595,27 @@ OPENSEA_TRANSPORT_API bool is_Seagate_Model_Number_Vendor_B(const tDevice* M_NON
     return isSeagateVendor;
 }
 
+M_PARAM_RO(1)
+M_NODISCARD
+M_NULL_TERM_STRING(1)
+static bool is_Seagate_MN_Vendor_C_String(const char* M_NONNULL string)
+{
+    bool isSeagateVendor = false;
+    if (string != M_NULLPTR)
+    {
+        if (strcmp(string, "XF1230-1A0240") == 0 ||
+                strcmp(string, "XF1230-1A0480") == 0 ||
+                strcmp(string, "XF1230-1A0960") == 0 ||
+                strcmp(string, "XF1230-1A1920") == 0)
+        {
+            isSeagateVendor = true;
+        }
+    }
+    return isSeagateVendor;
+}
+
+M_PARAM_RO(1)
+M_NODISCARD
 OPENSEA_TRANSPORT_API bool is_Seagate_Model_Number_Vendor_C(const tDevice* M_NONNULL device, bool USBchildDrive)
 {
     bool isSeagateVendor = false;
@@ -2756,24 +2623,12 @@ OPENSEA_TRANSPORT_API bool is_Seagate_Model_Number_Vendor_C(const tDevice* M_NON
     if (USBchildDrive)
     {
         // Enterprise
-        if (strcmp(device->drive_info.bridge_info.childDriveMN, "XF1230-1A0240") == 0 ||
-            strcmp(device->drive_info.bridge_info.childDriveMN, "XF1230-1A0480") == 0 ||
-            strcmp(device->drive_info.bridge_info.childDriveMN, "XF1230-1A0960") == 0 ||
-            strcmp(device->drive_info.bridge_info.childDriveMN, "XF1230-1A1920") == 0)
-        {
-            isSeagateVendor = true;
-        }
+        isSeagateVendor = is_Seagate_MN_Vendor_C_String(return_Device_Child_Product_ID(device));
     }
     else
     {
         // Enterprise
-        if (strcmp(device->drive_info.product_identification, "XF1230-1A0240") == 0 ||
-            strcmp(device->drive_info.product_identification, "XF1230-1A0480") == 0 ||
-            strcmp(device->drive_info.product_identification, "XF1230-1A0960") == 0 ||
-            strcmp(device->drive_info.product_identification, "XF1230-1A1920") == 0)
-        {
-            isSeagateVendor = true;
-        }
+        isSeagateVendor = is_Seagate_MN_Vendor_C_String(return_Device_Product_ID(device));
         if (!isSeagateVendor)
         {
             return (is_Seagate_Model_Number_Vendor_C(device, true));
@@ -2782,37 +2637,44 @@ OPENSEA_TRANSPORT_API bool is_Seagate_Model_Number_Vendor_C(const tDevice* M_NON
     return isSeagateVendor;
 }
 
+enum { VENDOR_D_STRING_CMP_LEN = 10 };
+
+M_PARAM_RO(1)
+M_NODISCARD
+M_NULL_TERM_STRING(1)
+static bool is_Seagate_MN_Vendor_D_String(const char * M_NONNULL string)
+{
+    bool isSeagateVendor = false;
+    if (string != M_NULLPTR)
+    {
+        if (strncmp(string, "ST500HM000", VENDOR_D_STRING_CMP_LEN) == 0 ||
+            strncmp(string, "ST500HM001", VENDOR_D_STRING_CMP_LEN) == 0 ||
+            strncmp(string, "ST480HM000", VENDOR_D_STRING_CMP_LEN) == 0 ||
+            strncmp(string, "ST480HM001", VENDOR_D_STRING_CMP_LEN) == 0 ||
+            strncmp(string, "ST240HM000", VENDOR_D_STRING_CMP_LEN) == 0 ||
+            strncmp(string, "ST240HM001", VENDOR_D_STRING_CMP_LEN) == 0 ||
+            strncmp(string, "ST120HM000", VENDOR_D_STRING_CMP_LEN) == 0 ||
+            strncmp(string, "ST120HM001", VENDOR_D_STRING_CMP_LEN) == 0)
+        {
+            isSeagateVendor = true;
+        }
+    }
+    return isSeagateVendor;
+}
+
+M_PARAM_RO(1)
+M_NODISCARD
 OPENSEA_TRANSPORT_API bool is_Seagate_Model_Number_Vendor_D(const tDevice* M_NONNULL device, bool USBchildDrive)
 {
     bool isSeagateVendor = false;
     // we need to check the model number for the ones used on the vendor products
     if (USBchildDrive)
     {
-        if (strncmp(device->drive_info.bridge_info.childDriveMN, "ST500HM000", 10) == 0 ||
-            strncmp(device->drive_info.bridge_info.childDriveMN, "ST500HM001", 10) == 0 ||
-            strncmp(device->drive_info.bridge_info.childDriveMN, "ST480HM000", 10) == 0 ||
-            strncmp(device->drive_info.bridge_info.childDriveMN, "ST480HM001", 10) == 0 ||
-            strncmp(device->drive_info.bridge_info.childDriveMN, "ST240HM000", 10) == 0 ||
-            strncmp(device->drive_info.bridge_info.childDriveMN, "ST240HM001", 10) == 0 ||
-            strncmp(device->drive_info.bridge_info.childDriveMN, "ST120HM000", 10) == 0 ||
-            strncmp(device->drive_info.bridge_info.childDriveMN, "ST120HM001", 10) == 0)
-        {
-            isSeagateVendor = true;
-        }
+        isSeagateVendor = is_Seagate_MN_Vendor_D_String(return_Device_Child_Product_ID(device));
     }
     else
     {
-        if (strncmp(device->drive_info.product_identification, "ST500HM000", 10) == 0 ||
-            strncmp(device->drive_info.product_identification, "ST500HM001", 10) == 0 ||
-            strncmp(device->drive_info.product_identification, "ST480HM000", 10) == 0 ||
-            strncmp(device->drive_info.product_identification, "ST480HM001", 10) == 0 ||
-            strncmp(device->drive_info.product_identification, "ST240HM000", 10) == 0 ||
-            strncmp(device->drive_info.product_identification, "ST240HM001", 10) == 0 ||
-            strncmp(device->drive_info.product_identification, "ST120HM000", 10) == 0 ||
-            strncmp(device->drive_info.product_identification, "ST120HM001", 10) == 0)
-        {
-            isSeagateVendor = true;
-        }
+        isSeagateVendor = is_Seagate_MN_Vendor_D_String(return_Device_Product_ID(device));
         if (!isSeagateVendor)
         {
             return (is_Seagate_Model_Number_Vendor_D(device, true));
@@ -2821,71 +2683,60 @@ OPENSEA_TRANSPORT_API bool is_Seagate_Model_Number_Vendor_D(const tDevice* M_NON
     return isSeagateVendor;
 }
 
+enum { SEAGATE_VENDOR_E_STRING_CMP_LEN = 11 };
+
+M_PARAM_RO(1)
+M_NODISCARD
+M_NULL_TERM_STRING(1)
+static bool is_Seagate_MN_Vendor_E_String(const char * M_NONNULL string)
+{
+    bool isSeagateVendor = false;
+    if (string != M_NULLPTR)
+    {
+        if (strncmp(string, "ST100FP0001", SEAGATE_VENDOR_E_STRING_CMP_LEN) == 0 ||
+            strncmp(string, "ST120FP0001", SEAGATE_VENDOR_E_STRING_CMP_LEN) == 0 ||
+            strncmp(string, "ST200FP0001", SEAGATE_VENDOR_E_STRING_CMP_LEN) == 0 ||
+            strncmp(string, "ST240FP0001", SEAGATE_VENDOR_E_STRING_CMP_LEN) == 0 ||
+            strncmp(string, "ST400FP0001", SEAGATE_VENDOR_E_STRING_CMP_LEN) == 0 ||
+            strncmp(string, "ST480FP0001", SEAGATE_VENDOR_E_STRING_CMP_LEN) == 0 ||
+            strncmp(string, "ST100FP0021", SEAGATE_VENDOR_E_STRING_CMP_LEN) == 0 ||
+            strncmp(string, "ST120FP0021", SEAGATE_VENDOR_E_STRING_CMP_LEN) == 0 ||
+            strncmp(string, "ST200FP0021", SEAGATE_VENDOR_E_STRING_CMP_LEN) == 0 ||
+            strncmp(string, "ST240FP0021", SEAGATE_VENDOR_E_STRING_CMP_LEN) == 0 ||
+            strncmp(string, "ST400FP0021", SEAGATE_VENDOR_E_STRING_CMP_LEN) == 0 ||
+            strncmp(string, "ST480FP0021", SEAGATE_VENDOR_E_STRING_CMP_LEN) == 0 ||
+            strncmp(string, "ST100FN0001", SEAGATE_VENDOR_E_STRING_CMP_LEN) == 0 ||
+            strncmp(string, "ST120FN0001", SEAGATE_VENDOR_E_STRING_CMP_LEN) == 0 ||
+            strncmp(string, "ST200FN0001", SEAGATE_VENDOR_E_STRING_CMP_LEN) == 0 ||
+            strncmp(string, "ST240FN0001", SEAGATE_VENDOR_E_STRING_CMP_LEN) == 0 ||
+            strncmp(string, "ST400FN0001", SEAGATE_VENDOR_E_STRING_CMP_LEN) == 0 ||
+            strncmp(string, "ST480FN0001", SEAGATE_VENDOR_E_STRING_CMP_LEN) == 0 ||
+            strncmp(string, "ST100FN0021", SEAGATE_VENDOR_E_STRING_CMP_LEN) == 0 ||
+            strncmp(string, "ST120FN0021", SEAGATE_VENDOR_E_STRING_CMP_LEN) == 0 ||
+            strncmp(string, "ST200FN0021", SEAGATE_VENDOR_E_STRING_CMP_LEN) == 0 ||
+            strncmp(string, "ST240FN0021", SEAGATE_VENDOR_E_STRING_CMP_LEN) == 0 ||
+            strncmp(string, "ST400FN0021", SEAGATE_VENDOR_E_STRING_CMP_LEN) == 0 ||
+            strncmp(string, "ST480FN0021", SEAGATE_VENDOR_E_STRING_CMP_LEN) == 0)
+        {
+            isSeagateVendor = true;
+        }
+    }
+    return isSeagateVendor;
+}
+
+M_PARAM_RO(1)
+M_NODISCARD
 OPENSEA_TRANSPORT_API bool is_Seagate_Model_Number_Vendor_E(const tDevice* M_NONNULL device, bool USBchildDrive)
 {
     bool isSeagateVendor = false;
     // we need to check the model number for the ones used on the vendor products
     if (USBchildDrive)
     {
-        // Enterprise
-        if (strncmp(device->drive_info.bridge_info.childDriveMN, "ST100FP0001", 11) == 0 ||
-            strncmp(device->drive_info.bridge_info.childDriveMN, "ST120FP0001", 11) == 0 ||
-            strncmp(device->drive_info.bridge_info.childDriveMN, "ST200FP0001", 11) == 0 ||
-            strncmp(device->drive_info.bridge_info.childDriveMN, "ST240FP0001", 11) == 0 ||
-            strncmp(device->drive_info.bridge_info.childDriveMN, "ST400FP0001", 11) == 0 ||
-            strncmp(device->drive_info.bridge_info.childDriveMN, "ST480FP0001", 11) == 0 ||
-            strncmp(device->drive_info.bridge_info.childDriveMN, "ST100FP0021", 11) == 0 ||
-            strncmp(device->drive_info.bridge_info.childDriveMN, "ST120FP0021", 11) == 0 ||
-            strncmp(device->drive_info.bridge_info.childDriveMN, "ST200FP0021", 11) == 0 ||
-            strncmp(device->drive_info.bridge_info.childDriveMN, "ST240FP0021", 11) == 0 ||
-            strncmp(device->drive_info.bridge_info.childDriveMN, "ST400FP0021", 11) == 0 ||
-            strncmp(device->drive_info.bridge_info.childDriveMN, "ST480FP0021", 11) == 0 ||
-            strncmp(device->drive_info.bridge_info.childDriveMN, "ST100FN0001", 11) == 0 ||
-            strncmp(device->drive_info.bridge_info.childDriveMN, "ST120FN0001", 11) == 0 ||
-            strncmp(device->drive_info.bridge_info.childDriveMN, "ST200FN0001", 11) == 0 ||
-            strncmp(device->drive_info.bridge_info.childDriveMN, "ST240FN0001", 11) == 0 ||
-            strncmp(device->drive_info.bridge_info.childDriveMN, "ST400FN0001", 11) == 0 ||
-            strncmp(device->drive_info.bridge_info.childDriveMN, "ST480FN0001", 11) == 0 ||
-            strncmp(device->drive_info.bridge_info.childDriveMN, "ST100FN0021", 11) == 0 ||
-            strncmp(device->drive_info.bridge_info.childDriveMN, "ST120FN0021", 11) == 0 ||
-            strncmp(device->drive_info.bridge_info.childDriveMN, "ST200FN0021", 11) == 0 ||
-            strncmp(device->drive_info.bridge_info.childDriveMN, "ST240FN0021", 11) == 0 ||
-            strncmp(device->drive_info.bridge_info.childDriveMN, "ST400FN0021", 11) == 0 ||
-            strncmp(device->drive_info.bridge_info.childDriveMN, "ST480FN0021", 11) == 0)
-        {
-            isSeagateVendor = true;
-        }
+        isSeagateVendor = is_Seagate_MN_Vendor_E_String(return_Device_Child_Product_ID(device));
     }
     else
     {
-        // Enterprise
-        if (strncmp(device->drive_info.product_identification, "ST100FP0001", 11) == 0 ||
-            strncmp(device->drive_info.product_identification, "ST120FP0001", 11) == 0 ||
-            strncmp(device->drive_info.product_identification, "ST200FP0001", 11) == 0 ||
-            strncmp(device->drive_info.product_identification, "ST240FP0001", 11) == 0 ||
-            strncmp(device->drive_info.product_identification, "ST400FP0001", 11) == 0 ||
-            strncmp(device->drive_info.product_identification, "ST480FP0001", 11) == 0 ||
-            strncmp(device->drive_info.product_identification, "ST100FP0021", 11) == 0 ||
-            strncmp(device->drive_info.product_identification, "ST120FP0021", 11) == 0 ||
-            strncmp(device->drive_info.product_identification, "ST200FP0021", 11) == 0 ||
-            strncmp(device->drive_info.product_identification, "ST240FP0021", 11) == 0 ||
-            strncmp(device->drive_info.product_identification, "ST400FP0021", 11) == 0 ||
-            strncmp(device->drive_info.product_identification, "ST480FP0021", 11) == 0 ||
-            strncmp(device->drive_info.product_identification, "ST100FN0001", 11) == 0 ||
-            strncmp(device->drive_info.product_identification, "ST120FN0001", 11) == 0 ||
-            strncmp(device->drive_info.product_identification, "ST200FN0001", 11) == 0 ||
-            strncmp(device->drive_info.product_identification, "ST240FN0001", 11) == 0 ||
-            strncmp(device->drive_info.product_identification, "ST400FN0001", 11) == 0 ||
-            strncmp(device->drive_info.product_identification, "ST480FN0001", 11) == 0 ||
-            strncmp(device->drive_info.product_identification, "ST100FN0021", 11) == 0 ||
-            strncmp(device->drive_info.product_identification, "ST120FN0021", 11) == 0 ||
-            strncmp(device->drive_info.product_identification, "ST200FN0021", 11) == 0 ||
-            strncmp(device->drive_info.product_identification, "ST240FN0021", 11) == 0 ||
-            strncmp(device->drive_info.product_identification, "ST400FN0021", 11) == 0 ||
-            strncmp(device->drive_info.product_identification, "ST480FN0021", 11) == 0)
-        {
-            isSeagateVendor = true;
-        }
+        isSeagateVendor = is_Seagate_MN_Vendor_E_String(return_Device_Product_ID(device));
         if (!isSeagateVendor)
         {
             return (is_Seagate_Model_Number_Vendor_E(device, true));
@@ -2894,14 +2745,16 @@ OPENSEA_TRANSPORT_API bool is_Seagate_Model_Number_Vendor_E(const tDevice* M_NON
     return isSeagateVendor;
 }
 
+M_PARAM_RO(1)
+M_NODISCARD
 OPENSEA_TRANSPORT_API bool is_Seagate_Model_Number_Vendor_SSD_PJ(const tDevice* M_NONNULL device, bool USBchildDrive)
 {
     // These are some older enterprise SSDs that had some unique capabilities.
     bool        isSeagateVendor = false;
-    const char* mnPtr           = &device->drive_info.product_identification[0];
+    const char* mnPtr           = return_Device_Product_ID(device);
     if (USBchildDrive)
     {
-        mnPtr = &device->drive_info.bridge_info.childDriveMN[0];
+        mnPtr = return_Device_Child_Product_ID(device);
     }
     if (safe_strlen(mnPtr))
     {
@@ -2931,79 +2784,75 @@ OPENSEA_TRANSPORT_API bool is_Seagate_Model_Number_Vendor_SSD_PJ(const tDevice* 
     return isSeagateVendor;
 }
 
+enum { SEAGATE_MN_VENDOR_F_STRING_LEN = 7 };
+
+M_PARAM_RO(1)
+M_NODISCARD
+M_NULL_TERM_STRING(1)
+static bool is_Seagate_MN_Vendor_F_String(const char* M_NONNULL mnPtr)
+{
+    bool isSeagateVendor = false;
+    if (mnPtr != M_NULLPTR)
+    {
+        if (((strstr(mnPtr, "ST") != M_NULLPTR) &&
+             (strstr(mnPtr, "401") != M_NULLPTR)) // newer models
+            || ((strstr(mnPtr, "ZA") != M_NULLPTR) &&
+                (find_last_occurrence_in_string(mnPtr, "CM") == SEAGATE_MN_VENDOR_F_STRING_LEN)) ||
+            ((strstr(mnPtr, "ZA") != M_NULLPTR) &&
+             (find_last_occurrence_in_string(mnPtr, "CV") == SEAGATE_MN_VENDOR_F_STRING_LEN)) ||
+            ((strstr(mnPtr, "ZA") != M_NULLPTR) &&
+             (find_last_occurrence_in_string(mnPtr, "MC") == SEAGATE_MN_VENDOR_F_STRING_LEN)) ||
+            ((strstr(mnPtr, "ZA") != M_NULLPTR) &&
+             (find_last_occurrence_in_string(mnPtr, "GM") == SEAGATE_MN_VENDOR_F_STRING_LEN)) ||
+            ((strstr(mnPtr, "ZA") != M_NULLPTR) &&
+             (find_last_occurrence_in_string(mnPtr, "MC") == SEAGATE_MN_VENDOR_F_STRING_LEN)) ||
+            ((strstr(mnPtr, "ZA") != M_NULLPTR) &&
+             (find_last_occurrence_in_string(mnPtr, "NM10002") ==
+              SEAGATE_MN_VENDOR_F_STRING_LEN)) // Vendor_F and Vendor_G has same model# except for last part, so need more chars for comparison
+            || ((strstr(mnPtr, "ZA") != M_NULLPTR) &&
+                (find_last_occurrence_in_string(mnPtr, "NX") == SEAGATE_MN_VENDOR_F_STRING_LEN)) ||
+            ((strstr(mnPtr, "ZA") != M_NULLPTR) &&
+             (find_last_occurrence_in_string(mnPtr, "ZH") == SEAGATE_MN_VENDOR_F_STRING_LEN)) ||
+            ((strstr(mnPtr, "ZA") != M_NULLPTR) &&
+             (find_last_occurrence_in_string(mnPtr, "ZG") == SEAGATE_MN_VENDOR_F_STRING_LEN)) ||
+            ((strstr(mnPtr, "YA") != M_NULLPTR) &&
+             (find_last_occurrence_in_string(mnPtr, "CM") == SEAGATE_MN_VENDOR_F_STRING_LEN)) ||
+            ((strstr(mnPtr, "XA") != M_NULLPTR) &&
+             (find_last_occurrence_in_string(mnPtr, "DC") == SEAGATE_MN_VENDOR_F_STRING_LEN)) // older models
+        )
+        {
+            isSeagateVendor = true;
+        }
+    }
+    return isSeagateVendor;
+}
+
+M_PARAM_RO(1)
+M_NODISCARD
 OPENSEA_TRANSPORT_API bool is_Seagate_Model_Number_Vendor_F(const tDevice* M_NONNULL device, bool USBchildDrive)
 {
     bool isSeagateVendor = false;
     // we need to check the model number for the ones used on the Vendor products
     if (USBchildDrive)
     {
-        if (((strstr(device->drive_info.bridge_info.childDriveMN, "ST") != M_NULLPTR) &&
-             (strstr(device->drive_info.bridge_info.childDriveMN, "401") != M_NULLPTR)) // newer models
-            || ((strstr(device->drive_info.bridge_info.childDriveMN, "ZA") != M_NULLPTR) &&
-                (find_last_occurrence_in_string(device->drive_info.bridge_info.childDriveMN, "CM") == 7)) ||
-            ((strstr(device->drive_info.bridge_info.childDriveMN, "ZA") != M_NULLPTR) &&
-             (find_last_occurrence_in_string(device->drive_info.bridge_info.childDriveMN, "CV") == 7)) ||
-            ((strstr(device->drive_info.bridge_info.childDriveMN, "ZA") != M_NULLPTR) &&
-             (find_last_occurrence_in_string(device->drive_info.bridge_info.childDriveMN, "MC") == 7)) ||
-            ((strstr(device->drive_info.bridge_info.childDriveMN, "ZA") != M_NULLPTR) &&
-             (find_last_occurrence_in_string(device->drive_info.bridge_info.childDriveMN, "GM") == 7)) ||
-            ((strstr(device->drive_info.bridge_info.childDriveMN, "ZA") != M_NULLPTR) &&
-             (find_last_occurrence_in_string(device->drive_info.bridge_info.childDriveMN, "MC") == 7)) ||
-            ((strstr(device->drive_info.bridge_info.childDriveMN, "ZA") != M_NULLPTR) &&
-             (find_last_occurrence_in_string(device->drive_info.bridge_info.childDriveMN, "NM10002") ==
-              7)) // Vendor_F and Vendor_G has same model# except for last part, so need more chars for comparison
-            || ((strstr(device->drive_info.bridge_info.childDriveMN, "ZA") != M_NULLPTR) &&
-                (find_last_occurrence_in_string(device->drive_info.bridge_info.childDriveMN, "NX") == 7)) ||
-            ((strstr(device->drive_info.bridge_info.childDriveMN, "ZA") != M_NULLPTR) &&
-             (find_last_occurrence_in_string(device->drive_info.bridge_info.childDriveMN, "ZG") == 7)) ||
-            ((strstr(device->drive_info.bridge_info.childDriveMN, "ZA") != M_NULLPTR) &&
-             (find_last_occurrence_in_string(device->drive_info.bridge_info.childDriveMN, "ZH") == 7)) ||
-            ((strstr(device->drive_info.bridge_info.childDriveMN, "YA") != M_NULLPTR) &&
-             (find_last_occurrence_in_string(device->drive_info.bridge_info.childDriveMN, "CM") == 7)) ||
-            ((strstr(device->drive_info.bridge_info.childDriveMN, "XA") != M_NULLPTR) &&
-             (find_last_occurrence_in_string(device->drive_info.bridge_info.childDriveMN, "DC") == 7)) // older models
+        isSeagateVendor = is_Seagate_MN_Vendor_F_String(return_Device_Child_Product_ID(device));
+        if (!isSeagateVendor)
+        {
             /*The following are unique to some USB SSD products. These seem to all report UHFS00.1 for firmware rev, but
              * trying to only match UHFS for now These drives also seem to set "Seagate SSD" for the MN in the child
              * drive info. Since they are USB, these should only be checked like this as they are not being manufactured
              * any other way for now. - TJE
              */
-            || ((strstr(device->drive_info.bridge_info.childDriveMN, "Seagate SSD") != M_NULLPTR) &&
-                (strstr(device->drive_info.bridge_info.childDriveFW, "UHFS") != M_NULLPTR)))
-        {
-            isSeagateVendor = true;
+            if ((strstr(return_Device_Child_Product_ID(device), "Seagate SSD") != M_NULLPTR) &&
+                    (strstr(return_Device_Child_Product_Revision(device), "UHFS") != M_NULLPTR))
+            {
+                isSeagateVendor = true;
+            }
         }
     }
     else
     {
-        if (((strstr(device->drive_info.product_identification, "ST") != M_NULLPTR) &&
-             (strstr(device->drive_info.product_identification, "401") != M_NULLPTR)) // newer models
-            || ((strstr(device->drive_info.product_identification, "ZA") != M_NULLPTR) &&
-                (find_last_occurrence_in_string(device->drive_info.product_identification, "CM") == 7)) ||
-            ((strstr(device->drive_info.product_identification, "ZA") != M_NULLPTR) &&
-             (find_last_occurrence_in_string(device->drive_info.product_identification, "CV") == 7)) ||
-            ((strstr(device->drive_info.product_identification, "ZA") != M_NULLPTR) &&
-             (find_last_occurrence_in_string(device->drive_info.product_identification, "MC") == 7)) ||
-            ((strstr(device->drive_info.product_identification, "ZA") != M_NULLPTR) &&
-             (find_last_occurrence_in_string(device->drive_info.product_identification, "GM") == 7)) ||
-            ((strstr(device->drive_info.product_identification, "ZA") != M_NULLPTR) &&
-             (find_last_occurrence_in_string(device->drive_info.product_identification, "MC") == 7)) ||
-            ((strstr(device->drive_info.product_identification, "ZA") != M_NULLPTR) &&
-             (find_last_occurrence_in_string(device->drive_info.product_identification, "NM10002") ==
-              7)) // Vendor_F and Vendor_G has same model# except for last part, so need more chars for comparison
-            || ((strstr(device->drive_info.product_identification, "ZA") != M_NULLPTR) &&
-                (find_last_occurrence_in_string(device->drive_info.product_identification, "NX") == 7)) ||
-            ((strstr(device->drive_info.product_identification, "ZA") != M_NULLPTR) &&
-             (find_last_occurrence_in_string(device->drive_info.product_identification, "ZH") == 7)) ||
-            ((strstr(device->drive_info.product_identification, "ZA") != M_NULLPTR) &&
-             (find_last_occurrence_in_string(device->drive_info.product_identification, "ZG") == 7)) ||
-            ((strstr(device->drive_info.product_identification, "YA") != M_NULLPTR) &&
-             (find_last_occurrence_in_string(device->drive_info.product_identification, "CM") == 7)) ||
-            ((strstr(device->drive_info.product_identification, "XA") != M_NULLPTR) &&
-             (find_last_occurrence_in_string(device->drive_info.product_identification, "DC") == 7)) // older models
-        )
-        {
-            isSeagateVendor = true;
-        }
+        isSeagateVendor = is_Seagate_MN_Vendor_F_String(return_Device_Product_ID(device));
         if (!isSeagateVendor)
         {
             return (is_Seagate_Model_Number_Vendor_F(device, true));
@@ -3012,6 +2861,32 @@ OPENSEA_TRANSPORT_API bool is_Seagate_Model_Number_Vendor_F(const tDevice* M_NON
     return isSeagateVendor;
 }
 
+enum { SEAGATE_MN_VENDOR_G_STRING_LEN = 7 };
+
+M_PARAM_RO(1)
+M_NODISCARD
+M_NULL_TERM_STRING(1)
+static bool is_Seagate_MN_Vendor_G_String(const char * M_NONNULL string)
+{
+    bool isSeagateVendor = false;
+    if (string != M_NULLPTR)
+    {
+        if (((strstr(string, "XA") != M_NULLPTR) &&
+                ((find_last_occurrence_in_string(string, "LE") == SEAGATE_MN_VENDOR_G_STRING_LEN) ||
+                (find_last_occurrence_in_string(string, "ME") == SEAGATE_MN_VENDOR_G_STRING_LEN))) ||
+                ((strstr(string, "ZA") != M_NULLPTR) &&
+                (find_last_occurrence_in_string(string, "NM10001") ==
+                SEAGATE_MN_VENDOR_G_STRING_LEN)) // Vendor_F and Vendor_G has same model# except for last part, so need more chars for comparison
+            )
+        {
+            isSeagateVendor = true;
+        }
+    }
+    return isSeagateVendor;
+}
+
+M_PARAM_RO(1)
+M_NODISCARD
 OPENSEA_TRANSPORT_API bool is_Seagate_Model_Number_Vendor_G(const tDevice* M_NONNULL device, bool USBchildDrive)
 {
     bool isSeagateVendor = false;
@@ -3019,29 +2894,11 @@ OPENSEA_TRANSPORT_API bool is_Seagate_Model_Number_Vendor_G(const tDevice* M_NON
     // we need to check the model number for the ones used on the Vendor products
     if (USBchildDrive)
     {
-        if (((strstr(device->drive_info.bridge_info.childDriveMN, "XA") != M_NULLPTR) &&
-             ((find_last_occurrence_in_string(device->drive_info.bridge_info.childDriveMN, "LE") == 7) ||
-              (find_last_occurrence_in_string(device->drive_info.bridge_info.childDriveMN, "ME") == 7))) ||
-            ((strstr(device->drive_info.bridge_info.childDriveMN, "ZA") != M_NULLPTR) &&
-             (find_last_occurrence_in_string(device->drive_info.bridge_info.childDriveMN, "NM10001") ==
-              7)) // Vendor_F and Vendor_G has same model# except for last part, so need more chars for comparison
-        )
-        {
-            isSeagateVendor = true;
-        }
+        isSeagateVendor = is_Seagate_MN_Vendor_G_String(return_Device_Child_Product_ID(device));
     }
     else
     {
-        if (((strstr(device->drive_info.product_identification, "XA") != M_NULLPTR) &&
-             ((find_last_occurrence_in_string(device->drive_info.product_identification, "LE") == 7) ||
-              (find_last_occurrence_in_string(device->drive_info.product_identification, "ME") == 7))) ||
-            ((strstr(device->drive_info.product_identification, "ZA") != M_NULLPTR) &&
-             (find_last_occurrence_in_string(device->drive_info.product_identification, "NM10001") ==
-              7)) // Vendor_F and Vendor_G has same model# except for last part, so need more chars for comparison
-        )
-        {
-            isSeagateVendor = true;
-        }
+        isSeagateVendor = is_Seagate_MN_Vendor_G_String(return_Device_Product_ID(device));
         if (!isSeagateVendor)
         {
             return (is_Seagate_Model_Number_Vendor_G(device, true));
@@ -3050,6 +2907,32 @@ OPENSEA_TRANSPORT_API bool is_Seagate_Model_Number_Vendor_G(const tDevice* M_NON
     return isSeagateVendor;
 }
 
+enum { SEAGATE_MN_VENDOR_H_STRING_LEN = 7 };
+
+M_PARAM_RO(1)
+M_NODISCARD
+M_NULL_TERM_STRING(1)
+static bool is_Seagate_MN_Vendor_H_String(const char * M_NONNULL string)
+{
+    bool isSeagateVendor = false;
+    if (string != M_NULLPTR)
+    {
+        if (((strstr(string, "ZP") != M_NULLPTR) &&
+             ((find_last_occurrence_in_string(string, "CM") == SEAGATE_MN_VENDOR_H_STRING_LEN) ||
+              (find_last_occurrence_in_string(string, "GM") == SEAGATE_MN_VENDOR_H_STRING_LEN) ||
+              (find_last_occurrence_in_string(string, "CV") == SEAGATE_MN_VENDOR_H_STRING_LEN) ||
+              (find_last_occurrence_in_string(string, "NM") == SEAGATE_MN_VENDOR_H_STRING_LEN))) ||
+            ((strstr(string, "XP") != M_NULLPTR) &&
+             (find_last_occurrence_in_string(string, "DC") == SEAGATE_MN_VENDOR_H_STRING_LEN)))
+        {
+            isSeagateVendor = true;
+        }
+    }
+    return isSeagateVendor;
+}
+
+M_PARAM_RO(1)
+M_NODISCARD
 OPENSEA_TRANSPORT_API bool is_Seagate_Model_Number_Vendor_H(const tDevice* M_NONNULL device, bool USBchildDrive)
 {
     bool isSeagateVendor = false;
@@ -3057,29 +2940,11 @@ OPENSEA_TRANSPORT_API bool is_Seagate_Model_Number_Vendor_H(const tDevice* M_NON
     // we need to check the model number for the ones used on the Vendor products
     if (USBchildDrive)
     {
-        if (((strstr(device->drive_info.bridge_info.childDriveMN, "ZP") != M_NULLPTR) &&
-             ((find_last_occurrence_in_string(device->drive_info.bridge_info.childDriveMN, "CM") == 7) ||
-              (find_last_occurrence_in_string(device->drive_info.bridge_info.childDriveMN, "GM") == 7) ||
-              (find_last_occurrence_in_string(device->drive_info.bridge_info.childDriveMN, "CV") == 7) ||
-              (find_last_occurrence_in_string(device->drive_info.bridge_info.childDriveMN, "NM") == 7))) ||
-            ((strstr(device->drive_info.bridge_info.childDriveMN, "XP") != M_NULLPTR) &&
-             (find_last_occurrence_in_string(device->drive_info.bridge_info.childDriveMN, "DC") == 7)))
-        {
-            isSeagateVendor = true;
-        }
+        isSeagateVendor = is_Seagate_MN_Vendor_H_String(return_Device_Child_Product_ID(device));
     }
     else
     {
-        if (((strstr(device->drive_info.product_identification, "ZP") != M_NULLPTR) &&
-             ((find_last_occurrence_in_string(device->drive_info.product_identification, "CM") == 7) ||
-              (find_last_occurrence_in_string(device->drive_info.product_identification, "GM") == 7) ||
-              (find_last_occurrence_in_string(device->drive_info.product_identification, "CV") == 7) ||
-              (find_last_occurrence_in_string(device->drive_info.product_identification, "NM") == 7))) ||
-            ((strstr(device->drive_info.product_identification, "XP") != M_NULLPTR) &&
-             (find_last_occurrence_in_string(device->drive_info.product_identification, "DC") == 7)))
-        {
-            isSeagateVendor = true;
-        }
+        isSeagateVendor = is_Seagate_MN_Vendor_H_String(return_Device_Product_ID(device));
         if (!isSeagateVendor)
         {
             return (is_Seagate_Model_Number_Vendor_H(device, true));
@@ -3088,11 +2953,21 @@ OPENSEA_TRANSPORT_API bool is_Seagate_Model_Number_Vendor_H(const tDevice* M_NON
     return isSeagateVendor;
 }
 
+enum VendorKProductIDs
+{
+    VendorKProductID_1120 = 0x1120,
+    VendorKProductID_1131 = 0x1131,
+    VendorKProductID_1132 = 0x1132,
+    VendorKProductID_207C = 0x207C
+};
+
+M_PARAM_RO(1)
+M_NODISCARD
 OPENSEA_TRANSPORT_API bool is_Seagate_Vendor_K(const tDevice* M_NONNULL device)
 {
     bool isVendorK = false;
     // LaCie Vendor ID
-    if (is_LaCie(device) || is_Seagate_USB_Vendor_ID(device->drive_info.T10_vendor_ident))
+    if (is_LaCie(device) || is_Seagate_USB_Vendor_ID(return_Device_Vendor_ID(device)))
     {
         // PID can be set to 1120, 1131, or 1132
         if (device->drive_info.adapter_info.vendorIDValid &&
@@ -3100,9 +2975,9 @@ OPENSEA_TRANSPORT_API bool is_Seagate_Vendor_K(const tDevice* M_NONNULL device)
         {
             if (device->drive_info.adapter_info.productIDValid)
             {
-                if (device->drive_info.adapter_info.productID == 0x1120 ||
-                    device->drive_info.adapter_info.productID == 0x1131 ||
-                    device->drive_info.adapter_info.productID == 0x1132)
+                if (device->drive_info.adapter_info.productID == VendorKProductID_1120 ||
+                    device->drive_info.adapter_info.productID == VendorKProductID_1131 ||
+                    device->drive_info.adapter_info.productID == VendorKProductID_1132)
                 {
                     isVendorK = true;
                 }
@@ -3113,23 +2988,23 @@ OPENSEA_TRANSPORT_API bool is_Seagate_Vendor_K(const tDevice* M_NONNULL device)
         {
             if (device->drive_info.adapter_info.productIDValid)
             {
-                if (device->drive_info.adapter_info.productID == 0x207C)
+                if (device->drive_info.adapter_info.productID == VendorKProductID_207C)
                 {
                     isVendorK = true;
                 }
             }
         }
-        if (!isVendorK && (strcmp(device->drive_info.product_identification, "Rugged Mini SSD") == 0 ||
-                           strcmp(device->drive_info.product_identification, "Ultra Touch SSD") == 0))
+        if (!isVendorK && (strcmp(return_Device_Product_ID(device), "Rugged Mini SSD") == 0 ||
+                           strcmp(return_Device_Product_ID(device), "Ultra Touch SSD") == 0))
         {
             if (device->drive_info.bridge_info.isValid &&
-                strcmp(device->drive_info.bridge_info.childDriveMN, "Seagate SSD") == 0)
+                strcmp(return_Device_Child_Product_ID(device), "Seagate SSD") == 0)
             {
                 // Known FWRevs
-                if (strcmp(device->drive_info.bridge_info.childDriveFW, "W0519CR0") == 0 ||
-                    strcmp(device->drive_info.bridge_info.childDriveFW, "W0918AR0") == 0 ||
-                    strcmp(device->drive_info.bridge_info.childDriveFW, "W0918BR0") == 0 ||
-                    strcmp(device->drive_info.bridge_info.childDriveFW, "W1005AM0") == 0)
+                if (strcmp(return_Device_Child_Product_Revision(device), "W0519CR0") == 0 ||
+                    strcmp(return_Device_Child_Product_Revision(device), "W0918AR0") == 0 ||
+                    strcmp(return_Device_Child_Product_Revision(device), "W0918BR0") == 0 ||
+                    strcmp(return_Device_Child_Product_Revision(device), "W1005AM0") == 0)
                 {
                     isVendorK = true;
                 }
@@ -3140,6 +3015,7 @@ OPENSEA_TRANSPORT_API bool is_Seagate_Vendor_K(const tDevice* M_NONNULL device)
 }
 
 M_PARAM_RO(1)
+M_NODISCARD
 OPENSEA_TRANSPORT_API eSeagateFamily is_Seagate_Family(const tDevice* M_NONNULL device)
 {
     eSeagateFamily isSeagateFamily = NON_SEAGATE;
@@ -4231,7 +4107,11 @@ OPENSEA_TRANSPORT_API void set_Device_InterfaceType(tDevice* M_NONNULL device, e
 
 OPENSEA_TRANSPORT_API M_PURE_FUNC eMediaType get_Device_MediaType(const tDevice* M_NONNULL device) M_REPRODUCIBLE
 {
-    return device->drive_info.media_type;
+    if (device != M_NULLPTR)
+    {
+        return device->drive_info.media_type;
+    }
+    return MEDIA_UNKNOWN;
 }
 
 OPENSEA_TRANSPORT_API void set_Device_MediaType(tDevice* M_NONNULL device, eMediaType mediaType)
@@ -4450,8 +4330,6 @@ OPENSEA_TRANSPORT_API M_PURE_FUNC uint32_t get_Device_LUN(const tDevice* M_NONNU
     return 0;
 }
 
-// returns pointer to location of serialNumber in tDevice
-// lenght defined as [SERIAL_NUM_LEN + 1]
 OPENSEA_TRANSPORT_API int32_t get_Device_serialNumber(char* M_NONNULL          dest_serialNumber,
                                                       size_t                   dest_len,
                                                       const tDevice* M_NONNULL device)
@@ -4476,6 +4354,107 @@ M_NODISCARD OPENSEA_TRANSPORT_API M_CONST_FUNC size_t get_Device_serialNumber_le
     return SERIAL_NUM_LEN + 1;
 }
 
+M_PARAM_RO(1)
+M_NODISCARD
+M_RETURNS_NONNULL
+OPENSEA_TRANSPORT_API M_PURE_FUNC const char* M_NONNULL return_Device_Serial_Number(const tDevice* M_NONNULL device) M_REPRODUCIBLE
+{
+    if (device == M_NULLPTR)
+    {
+        return "";
+    }
+    return device->drive_info.serialNumber;
+}
+
+M_PARAM_RW(1)
+M_PARAM_RO(2)
+M_NULL_TERM_STRING(2)
+M_NODISCARD OPENSEA_TRANSPORT_API eReturnValues set_Device_Serial_Number(tDevice * M_NONNULL device, const char* M_NONNULL serialnumber)
+{
+    if (device == M_NULLPTR || serialnumber == M_NULLPTR)
+    {
+        return BAD_PARAMETER;
+    }
+    // safe_strcpy leaves the destination untouched if the string doesn't fit
+    if (0 != safe_strcpy(device->drive_info.serialNumber, SERIAL_NUM_LEN + 1, serialnumber))
+    {
+        return STRING_TRUNCATED;
+    }
+    return SUCCESS;
+}
+
+M_PARAM_RW(1)
+M_PARAM_RO_SIZE(2, 3)
+M_NODISCARD OPENSEA_TRANSPORT_API eReturnValues set_Device_Serial_Number_Length(tDevice * M_NONNULL device, const char* M_NONNULL serialnumber, size_t length)
+{
+    if (device == M_NULLPTR || serialnumber == M_NULLPTR || length == 0)
+    {
+        return BAD_PARAMETER;
+    }
+    size_t copylen = (length < SERIAL_NUM_LEN) ? length : SERIAL_NUM_LEN;
+    if (0 != safe_strncpy(device->drive_info.serialNumber, SERIAL_NUM_LEN + 1, serialnumber, copylen))
+    {
+        return STRING_TRUNCATED;
+    }
+    if (length > copylen)
+    {
+        return STRING_TRUNCATED;
+    }
+    return SUCCESS;
+}
+
+M_PARAM_RO(1)
+M_NODISCARD
+M_RETURNS_NONNULL
+OPENSEA_TRANSPORT_API M_PURE_FUNC const char* M_NONNULL return_Device_Child_Serial_Number(const tDevice* M_NONNULL device) M_REPRODUCIBLE
+{
+    if (device == M_NULLPTR || !device->drive_info.bridge_info.isValid)
+    {
+        return "";
+    }
+    return device->drive_info.bridge_info.childDriveSN;
+}
+
+M_PARAM_RW(1)
+M_PARAM_RO(2)
+M_NULL_TERM_STRING(2)
+M_NODISCARD OPENSEA_TRANSPORT_API eReturnValues set_Device_Child_Serial_Number(tDevice * M_NONNULL device, const char* M_NONNULL serialnumber)
+{
+    if (device == M_NULLPTR || serialnumber == M_NULLPTR)
+    {
+        return BAD_PARAMETER;
+    }
+    // safe_strcpy leaves the destination untouched if the string doesn't fit
+    if (0 != safe_strcpy(device->drive_info.bridge_info.childDriveSN, SERIAL_NUM_LEN + 1, serialnumber))
+    {
+        return STRING_TRUNCATED;
+    }
+    // setting a child field establishes the bridge info
+    device->drive_info.bridge_info.isValid = true;
+    return SUCCESS;
+}
+
+M_PARAM_RW(1)
+M_PARAM_RO_SIZE(2, 3)
+M_NODISCARD OPENSEA_TRANSPORT_API eReturnValues set_Device_Child_Serial_Number_Length(tDevice * M_NONNULL device, const char* M_NONNULL serialnumber, size_t length)
+{
+    if (device == M_NULLPTR || serialnumber == M_NULLPTR || length == 0)
+    {
+        return BAD_PARAMETER;
+    }
+    size_t copylen = (length < SERIAL_NUM_LEN) ? length : SERIAL_NUM_LEN;
+    if (0 != safe_strncpy(device->drive_info.bridge_info.childDriveSN, SERIAL_NUM_LEN + 1, serialnumber, copylen))
+    {
+        return STRING_TRUNCATED;
+    }
+    if (length > copylen)
+    {
+        return STRING_TRUNCATED;
+    }
+    device->drive_info.bridge_info.isValid = true;
+    return SUCCESS;
+}
+
 // returns pointer to location of vender_ident in tDevice
 // lenght defined as [T10_VENDOR_ID_LEN + 1]
 OPENSEA_TRANSPORT_API int32_t get_Device_T10_vendor_ident(char* M_NONNULL          dest_T10_vendor_ident,
@@ -4497,13 +4476,61 @@ OPENSEA_TRANSPORT_API int32_t get_Device_T10_vendor_ident(char* M_NONNULL       
     return T10_VENDOR_ID_LEN + 1;
 }
 
+M_PARAM_RW(1)
+M_PARAM_RO(2)
+M_NULL_TERM_STRING(2)
+M_NODISCARD OPENSEA_TRANSPORT_API eReturnValues set_Device_Vendor_ID(tDevice * M_NONNULL device, const char* M_NONNULL vendorID)
+{
+    if (device == M_NULLPTR || vendorID == M_NULLPTR)
+    {
+        return BAD_PARAMETER;
+    }
+    // safe_strcpy leaves the destination untouched if the string doesn't fit
+    if (0 != safe_strcpy(device->drive_info.T10_vendor_ident, T10_VENDOR_ID_LEN + 1, vendorID))
+    {
+        return STRING_TRUNCATED;
+    }
+    return SUCCESS;
+}
+
+M_PARAM_RW(1)
+M_PARAM_RO_SIZE(2, 3)
+M_NODISCARD OPENSEA_TRANSPORT_API eReturnValues set_Device_Vendor_ID_Length(tDevice * M_NONNULL device, const char* M_NONNULL vendorID, size_t length)
+{
+    if (device == M_NULLPTR || vendorID == M_NULLPTR || length == 0)
+    {
+        return BAD_PARAMETER;
+    }
+    size_t copylen = (length < T10_VENDOR_ID_LEN) ? length : T10_VENDOR_ID_LEN;
+    if (0 != safe_strncpy(device->drive_info.T10_vendor_ident, T10_VENDOR_ID_LEN + 1, vendorID, copylen))
+    {
+        return STRING_TRUNCATED;
+    }
+    if (length > copylen)
+    {
+        return STRING_TRUNCATED;
+    }
+    return SUCCESS;
+}
+
+M_PARAM_RO(1)
+M_NODISCARD
+M_RETURNS_NONNULL
+OPENSEA_TRANSPORT_API M_PURE_FUNC const char* M_NONNULL return_Device_Vendor_ID(const tDevice* M_NONNULL device) M_REPRODUCIBLE
+{
+    if (device == M_NULLPTR)
+    {
+        return "";
+    }
+    return device->drive_info.T10_vendor_ident;
+}
+
 M_NODISCARD OPENSEA_TRANSPORT_API M_CONST_FUNC size_t get_Device_T10_vendor_ident_length(void) M_UNSEQUENCED
 {
     return T10_VENDOR_ID_LEN + 1;
 }
 
-// returns pointer to location of product_identification in tDevice
-// lenght defined as [MODEL_NUM_LEN + 1]
+
 OPENSEA_TRANSPORT_API int32_t get_Device_product_identification(char* M_NONNULL          dest_product_identification,
                                                                 size_t                   dest_len,
                                                                 const tDevice* M_NONNULL device)
@@ -4522,6 +4549,106 @@ OPENSEA_TRANSPORT_API int32_t get_Device_product_identification(char* M_NONNULL 
         return 0;
     }
     return MODEL_NUM_LEN + 1;
+}
+
+M_PARAM_RW(1)
+M_PARAM_RO(2)
+M_NULL_TERM_STRING(2)
+M_NODISCARD OPENSEA_TRANSPORT_API eReturnValues set_Device_Product_ID(tDevice * M_NONNULL device, const char* M_NONNULL productID)
+{
+    if (device == M_NULLPTR || productID == M_NULLPTR)
+    {
+        return BAD_PARAMETER;
+    }
+    // safe_strcpy leaves the destination untouched if the string doesn't fit
+    if (0 != safe_strcpy(device->drive_info.product_identification, MODEL_NUM_LEN + 1, productID))
+    {
+        return STRING_TRUNCATED;
+    }
+    return SUCCESS;
+}
+
+M_PARAM_RW(1)
+M_PARAM_RO_SIZE(2, 3)
+M_NODISCARD OPENSEA_TRANSPORT_API eReturnValues set_Device_Product_ID_Length(tDevice * M_NONNULL device, const char* M_NONNULL productID, size_t length)
+{
+    if (device == M_NULLPTR || productID == M_NULLPTR || length == 0)
+    {
+        return BAD_PARAMETER;
+    }
+    size_t copylen = (length < MODEL_NUM_LEN) ? length : MODEL_NUM_LEN;
+    if (0 != safe_strncpy(device->drive_info.product_identification, MODEL_NUM_LEN + 1, productID, copylen))
+    {
+        return STRING_TRUNCATED;
+    }
+    if (length > copylen)
+    {
+        return STRING_TRUNCATED;
+    }
+    return SUCCESS;
+}
+
+M_PARAM_RW(1)
+M_PARAM_RO(2)
+M_NULL_TERM_STRING(2)
+M_NODISCARD OPENSEA_TRANSPORT_API eReturnValues set_Device_Child_Product_ID(tDevice * M_NONNULL device, const char* M_NONNULL productID)
+{
+    if (device == M_NULLPTR || productID == M_NULLPTR)
+    {
+        return BAD_PARAMETER;
+    }
+    // safe_strcpy leaves the destination untouched if the string doesn't fit
+    if (0 != safe_strcpy(device->drive_info.bridge_info.childDriveMN, MODEL_NUM_LEN + 1, productID))
+    {
+        return STRING_TRUNCATED;
+    }
+    device->drive_info.bridge_info.isValid = true;
+    return SUCCESS;
+}
+
+M_PARAM_RW(1)
+M_PARAM_RO_SIZE(2, 3)
+M_NODISCARD OPENSEA_TRANSPORT_API eReturnValues set_Device_Child_Product_ID_Length(tDevice * M_NONNULL device, const char* M_NONNULL productID, size_t length)
+{
+    if (device == M_NULLPTR || productID == M_NULLPTR || length == 0)
+    {
+        return BAD_PARAMETER;
+    }
+    size_t copylen = (length < MODEL_NUM_LEN) ? length : MODEL_NUM_LEN;
+    if (0 != safe_strncpy(device->drive_info.bridge_info.childDriveMN, MODEL_NUM_LEN + 1, productID, copylen))
+    {
+        return STRING_TRUNCATED;
+    }
+    if (length > copylen)
+    {
+        return STRING_TRUNCATED;
+    }
+    device->drive_info.bridge_info.isValid = true;
+    return SUCCESS;
+}
+
+M_PARAM_RO(1)
+M_NODISCARD
+M_RETURNS_NONNULL
+OPENSEA_TRANSPORT_API M_PURE_FUNC const char* M_NONNULL return_Device_Product_ID(const tDevice* M_NONNULL device) M_REPRODUCIBLE
+{
+    if (device == M_NULLPTR)
+    {
+        return "";
+    }
+    return device->drive_info.product_identification;
+}
+
+M_PARAM_RO(1)
+M_NODISCARD
+M_RETURNS_NONNULL
+OPENSEA_TRANSPORT_API M_PURE_FUNC const char* M_NONNULL return_Device_Child_Product_ID(const tDevice* M_NONNULL device) M_REPRODUCIBLE
+{
+    if (device == M_NULLPTR || !device->drive_info.bridge_info.isValid)
+    {
+        return "";
+    }
+    return device->drive_info.bridge_info.childDriveMN;
 }
 
 M_NODISCARD OPENSEA_TRANSPORT_API M_CONST_FUNC size_t get_Device_product_identification_length(void) M_UNSEQUENCED
@@ -4555,6 +4682,106 @@ M_NODISCARD OPENSEA_TRANSPORT_API M_CONST_FUNC size_t get_Device_product_revisio
     return FW_REV_LEN + 1;
 }
 
+M_PARAM_RW(1)
+M_PARAM_RO(2)
+M_NULL_TERM_STRING(2)
+M_NODISCARD OPENSEA_TRANSPORT_API eReturnValues set_Device_Product_Revision(tDevice * M_NONNULL device, const char* M_NONNULL productRev)
+{
+    if (device == M_NULLPTR || productRev == M_NULLPTR)
+    {
+        return BAD_PARAMETER;
+    }
+    // safe_strcpy leaves the destination untouched if the string doesn't fit
+    if (0 != safe_strcpy(device->drive_info.product_revision, FW_REV_LEN + 1, productRev))
+    {
+        return STRING_TRUNCATED;
+    }
+    return SUCCESS;
+}
+
+M_PARAM_RW(1)
+M_PARAM_RO_SIZE(2, 3)
+M_NODISCARD OPENSEA_TRANSPORT_API eReturnValues set_Device_Product_Revision_Length(tDevice * M_NONNULL device, const char* M_NONNULL productRev, size_t length)
+{
+    if (device == M_NULLPTR || productRev == M_NULLPTR || length == 0)
+    {
+        return BAD_PARAMETER;
+    }
+    size_t copylen = (length < FW_REV_LEN) ? length : FW_REV_LEN;
+    if (0 != safe_strncpy(device->drive_info.product_revision, FW_REV_LEN + 1, productRev, copylen))
+    {
+        return STRING_TRUNCATED;
+    }
+    if (length > copylen)
+    {
+        return STRING_TRUNCATED;
+    }
+    return SUCCESS;
+}
+
+M_PARAM_RW(1)
+M_PARAM_RO(2)
+M_NULL_TERM_STRING(2)
+M_NODISCARD OPENSEA_TRANSPORT_API eReturnValues set_Device_Child_Product_Revision(tDevice * M_NONNULL device, const char* M_NONNULL productRev)
+{
+    if (device == M_NULLPTR || productRev == M_NULLPTR)
+    {
+        return BAD_PARAMETER;
+    }
+    // safe_strcpy leaves the destination untouched if the string doesn't fit
+    if (0 != safe_strcpy(device->drive_info.bridge_info.childDriveFW, FW_REV_LEN + 1, productRev))
+    {
+        return STRING_TRUNCATED;
+    }
+    device->drive_info.bridge_info.isValid = true;
+    return SUCCESS;
+}
+
+M_PARAM_RW(1)
+M_PARAM_RO_SIZE(2, 3)
+M_NODISCARD OPENSEA_TRANSPORT_API eReturnValues set_Device_Child_Product_Revision_Length(tDevice * M_NONNULL device, const char* M_NONNULL productRev, size_t length)
+{
+    if (device == M_NULLPTR || productRev == M_NULLPTR || length == 0)
+    {
+        return BAD_PARAMETER;
+    }
+    size_t copylen = (length < FW_REV_LEN) ? length : FW_REV_LEN;
+    if (0 != safe_strncpy(device->drive_info.bridge_info.childDriveFW, FW_REV_LEN + 1, productRev, copylen))
+    {
+        return STRING_TRUNCATED;
+    }
+    if (length > copylen)
+    {
+        return STRING_TRUNCATED;
+    }
+    device->drive_info.bridge_info.isValid = true;
+    return SUCCESS;
+}
+
+M_PARAM_RO(1)
+M_NODISCARD
+M_RETURNS_NONNULL
+OPENSEA_TRANSPORT_API M_PURE_FUNC const char* M_NONNULL return_Device_Product_Revision(const tDevice* M_NONNULL device) M_REPRODUCIBLE
+{
+    if (device == M_NULLPTR)
+    {
+        return "";
+    }
+    return device->drive_info.product_revision;
+}
+
+M_PARAM_RO(1)
+M_NODISCARD
+M_RETURNS_NONNULL
+OPENSEA_TRANSPORT_API M_PURE_FUNC const char* M_NONNULL return_Device_Child_Product_Revision(const tDevice* M_NONNULL device) M_REPRODUCIBLE
+{
+    if (device == M_NULLPTR || !device->drive_info.bridge_info.isValid)
+    {
+        return "";
+    }
+    return device->drive_info.bridge_info.childDriveFW;
+}
+
 OPENSEA_TRANSPORT_API int32_t get_Device_worldWideName(uint64_t* M_NONNULL      worldWideName,
                                                        const tDevice* M_NONNULL device)
 {
@@ -4564,6 +4791,39 @@ OPENSEA_TRANSPORT_API int32_t get_Device_worldWideName(uint64_t* M_NONNULL      
     }
     *worldWideName = device->drive_info.worldWideName;
     return 0;
+}
+
+M_PARAM_RW(1)
+OPENSEA_TRANSPORT_API void set_Device_WorldWideName(tDevice *M_NONNULL device, uint64_t worldWideName)
+{
+    if (device == M_NULLPTR)
+    {
+        return;
+    }
+    device->drive_info.worldWideName = worldWideName;
+}
+
+//childWWN
+M_PARAM_RO(1)
+M_NODISCARD OPENSEA_TRANSPORT_API M_PURE_FUNC uint64_t return_Device_Child_WorldWideName(const tDevice* M_NONNULL device)
+    M_REPRODUCIBLE
+{
+    if (device == M_NULLPTR || !device->drive_info.bridge_info.isValid)
+    {
+        return 0;
+    }
+    return device->drive_info.bridge_info.childWWN;
+}
+
+M_PARAM_RW(1)
+OPENSEA_TRANSPORT_API void set_Device_Child_WorldWideName(tDevice *M_NONNULL device, uint64_t worldWideName)
+{
+    if (device == M_NULLPTR)
+    {
+        return;
+    }
+    device->drive_info.bridge_info.childWWN = worldWideName;
+    device->drive_info.bridge_info.isValid = true;
 }
 
 // returns pointer to location of product_revision in tDevice

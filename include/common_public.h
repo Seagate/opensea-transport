@@ -5209,319 +5209,421 @@ typedef errno_t lasterror_t; // errno in POSIX OSs
                                                       uint32_t                     driveToRemoveIdx,
                                                       volatile uint32_t* M_NONNULL numberOfDevices);
 
+    //! \brief Checks if the device is communicating with CSMI (Common Storage Management Interface)
+    //! \param[in] device The device to check for CSMI communication
+    //! \retval true if the device is communicating with CSMI
+    //! \retval false if the device is not communicating with CSMI
     M_PARAM_RO(1) M_NODISCARD OPENSEA_TRANSPORT_API bool is_CSMI_Device(const tDevice* M_NONNULL device);
 
+    //! \brief Returns true if the recording medium is removeable, false if not.
+    //! \details This checks for the removable medium (rmb) bit in inquiry/identify data reported by
+    //! the device. While this generally points to something like floppy/zipdisk/sdcard/etc that may
+    //! be removed from the device, some devices will fake this bit for one reason or another.
+    //! \param[in] device The device to check for removable media
+    //! \retval true if the device reports removable medium
+    //! \retval false if the device reports non-removable medium. I.E. Fixed medium like a hard drive
     M_PARAM_RO(1) M_NODISCARD OPENSEA_TRANSPORT_API bool is_Removable_Media(const tDevice* M_NONNULL device);
 
-    // Compatibility forwarder for the legacy per-vendor passthrough hacks; the profile
-    // table (adapter_info.h) replaced it. The SAT-to-legacy runtime retry is driven by the
-    // profile's retryPassthroughType value (eRetryPTType), not by a call out of this table.
+    //! \brief Compatibility forwarder for the legacy per-vendor passthrough hacks; the profile
+    //! table (adapter_info.h) replaced it. The SAT-to-legacy runtime retry is driven by the
+    //! profile's retryPassthroughType value (eRetryPTType), not by a call out of this table.
+    //! \deprecated Use adapter_Apply_Profile() from adapter_info.h instead; legacy per-vendor passthrough hacks are now data from the adapter profile table.
+    //! \param[in] device The device to set up passthrough hacks for
+    //! \retval true if the passthrough hacks were successfully set up
+    //! \retval false if the passthrough hacks could not be set up
     M_DEPRECATED_REASON("Switch to adapter_Apply_Profile() from adapter_info.h; legacy per-vendor passthrough hacks are now data from the adapter profile table")
     M_PARAM_RW(1) OPENSEA_TRANSPORT_API bool setup_Passthrough_Hacks_By_ID(tDevice* M_NONNULL device);
 
-    // helper functions to make tDevice structure opaque
-    //-----------------------------------------------------------------------------
-    //
-    //  get_Device_Struct_size()
-    //
-    //! \brief  Returns tDevice structure size.
-    //
-    //  Entry:
-    //!   \param[in] none
-    //
-    //  Exit:
-    //!   \return size_t size of device struct
-    //
-    //-----------------------------------------------------------------------------
+    //! \brief Returns tDevice structure size in bytes
+    //! \retval size_t size of device struct
     M_NODISCARD OPENSEA_TRANSPORT_API M_CONST_FUNC size_t get_Device_Struct_size(void) M_UNSEQUENCED;
 
-    //-----------------------------------------------------------------------------
-    //
-    //  get_Device_Block_Version()
-    //
-    //! \brief  Returns tDevice structure version.
-    //
-    //  Entry:
-    //!   \param[in] none
-    //
-    //  Exit:
-    //!   \return size_t size of device struct
-    //
-    //-----------------------------------------------------------------------------
+    //! \brief Returns the block version of the tDevice structure
+    //! \retval uint32_t block version of the device struct
     M_NODISCARD OPENSEA_TRANSPORT_API M_CONST_FUNC uint32_t get_Device_Block_Version(void) M_UNSEQUENCED;
 
-    //-----------------------------------------------------------------------------
-    //
-    //  initialize_Device_struct()
-    //
-    //! \brief  initializes the tDevice structure to be used with get_Device().
-    //
-    //  Entry:
-    //!   \param[in] device = pointer to the device struct.
-    //!   \param[in] deviceSize = size of device struct.
-    //!   \param[in] blockVersion = device structure version.
-    //
-    //  Exit:
-    //!   \return int SUCCESS if passes !SUCCESS if deviceSize or blockVersion is wrong
-    //
-    //-----------------------------------------------------------------------------
+    //! \brief Initializes the tDevice structure to be used with get_Device().
+    //! \param[in] device Pointer to the device struct.
+    //! \param[in] deviceSize Size of the device struct. \sa get_Device_Struct_size()
+    //! \param[in] blockVersion Device structure version. \sa get_Device_Block_Version()
+    //! \retval 0 for successful initialization
+    //! \retval -1 for unsucessful initialization or a bad parameter was passed
     M_PARAM_RW(1)
     M_NODISCARD OPENSEA_TRANSPORT_API int32_t initialize_Device_struct(tDevice* M_NONNULL device,
                                                                        uint32_t           deviceSize,
                                                                        uint32_t           blockVersion);
 
-    //-----------------------------------------------------------------------------
-    //
-    //  get_Device_DriveType(tDevice *device)
-    //
-    //! \brief  Returns DriveType from tDevice structure.
-    //
-    //  Entry:
-    //!   \param[in] device = pointer to the device struct.
-    //
-    //  Exit:
-    //!   \return enum value for DriveType from device struct
-    //
-    //-----------------------------------------------------------------------------
+    //! \brief Returns DriveType from tDevice structure.
+    //! \param[in] device Pointer to the device struct.
+    //! \retval eDriveType enum value for DriveType from device struct
+    //! \retval UNKNOWN_DRIVE if the device pointer is NULL
     M_PARAM_RO(1)
     M_NODISCARD OPENSEA_TRANSPORT_API eDriveType get_Device_DriveType(const tDevice* M_NONNULL device);
 
+    //! \brief Sets DriveType in tDevice structure.
+    //! \param[in] device Pointer to the device struct.
+    //! \param[in] driveType DriveType value to set in the device struct.
     M_PARAM_RW(1)
     OPENSEA_TRANSPORT_API void set_Device_DriveType(tDevice* M_NONNULL device, eDriveType driveType);
 
+    //! \brief Returns ZonedType from tDevice structure.
+    //! \param[in] device Pointer to the device struct.
+    //! \retval eZonedDeviceType enum value for ZonedType from device struct
+    //! \retval ZONED_TYPE_NOT_ZONED if the device pointer is NULL
     M_PARAM_RO(1)
     M_NODISCARD OPENSEA_TRANSPORT_API eZonedDeviceType get_Device_Zoned_Type(const tDevice* M_NONNULL device);
 
+    //! \brief Sets ZonedType in tDevice structure.
+    //! \param[in] device Pointer to the device struct.
+    //! \param[in] zonedType ZonedType value to set in the device struct.
     M_PARAM_RW(1)
     OPENSEA_TRANSPORT_API void set_Device_Zoned_Type(tDevice* M_NONNULL device, eZonedDeviceType zonedType);
 
+    //! \brief Returns InterfaceType from tDevice structure.
+    //! \param[in] device Pointer to the device struct.
+    //! \retval eInterfaceType enum value for InterfaceType from device struct
+    //! \retval UNKNOWN_INTERFACE if the device pointer is NULL
     M_PARAM_RO(1)
     M_NODISCARD OPENSEA_TRANSPORT_API M_PURE_FUNC eInterfaceType
     get_Device_InterfaceType(const tDevice* M_NONNULL device) M_REPRODUCIBLE;
 
+    //! \brief Sets InterfaceType in tDevice structure.
+    //! \param[in] device Pointer to the device struct.
+    //! \param[in] interfaceType InterfaceType value to set in the device struct.
     M_PARAM_RW(1)
     OPENSEA_TRANSPORT_API void set_Device_InterfaceType(tDevice* M_NONNULL device, eInterfaceType interfaceType);
 
+    //! \brief Returns MediaType from tDevice structure.
+    //! \param[in] device Pointer to the device struct.
+    //! \retval eMediaType enum value for MediaType from device struct
+    //! \retval MEDIA_UNKNOWN if the device pointer is NULL
     M_PARAM_RO(1)
     M_NODISCARD OPENSEA_TRANSPORT_API M_PURE_FUNC eMediaType get_Device_MediaType(const tDevice* M_NONNULL device)
         M_REPRODUCIBLE;
 
+    //! \brief Sets MediaType in tDevice structure.
+    //! \param[in] device Pointer to the device struct.
+    //! \param[in] mediaType MediaType value to set in the device struct.
     M_PARAM_RW(1)
     OPENSEA_TRANSPORT_API void set_Device_MediaType(tDevice* M_NONNULL device, eMediaType mediaType);
 
-    //-----------------------------------------------------------------------------
-    //
-    //  get_Device_BlockSize(tDevice *device)
-    //
-    //! \brief  Returns BlockSize from tDevice structure.
-    //
-    //  Entry:
-    //!   \param[in] device = pointer to the device struct.
-    //
-    //  Exit:
-    //!   \return uint32_t value BlockSize from device struct. If device pointer is null, returns 1.
-    //
-    //-----------------------------------------------------------------------------
+    //! \brief Gets the current logical blocksize of the device
+    //! \param[in] device Pointer to the device struct.
+    //! \retval uint32_t value for the logical blocksize of the device.
+    //! \retval 1 if the device pointer is NULL or blocksize is not set.
     M_PARAM_RO(1)
     M_NODISCARD OPENSEA_TRANSPORT_API uint32_t get_Device_BlockSize(const tDevice* M_NONNULL device);
 
+    //! \brief Sets the logical blocksize of the device.
+    //! \param[in] device Pointer to the device struct.
+    //! \param[in] blockSize Logical blocksize value to set in the device struct.
     M_PARAM_RW(1)
     OPENSEA_TRANSPORT_API void set_Device_BlockSize(tDevice* M_NONNULL device, uint32_t blockSize);
 
-    //-----------------------------------------------------------------------------
-    //
-    //  get_Device_PhyBlockSize(tDevice *device)
-    //
-    //! \brief  Returns PhyBlockSize from tDevice structure.
-    //
-    //  Entry:
-    //!   \param[in] device = pointer to the device struct.
-    //
-    //  Exit:
-    //!   \return uint32_t value PhyBlockSize from device struct
-    //
-    //-----------------------------------------------------------------------------
+    //! \brief Gets the physical blocksize of the device.
+    //! \param[in] device Pointer to the device struct.
+    //! \retval uint32_t value for the physical blocksize of the device.
+    //! \retval 0 if the device pointer is NULL
+    //! \note If physical blocksize is not set, it is assumed to be the same as the logical blocksize.
+    //! \note Physical blocksize may not be available on some interfaces or devices if they are not
+    //! capable of reporting a value different from the logical blocksize.
     M_PARAM_RO(1)
     M_NODISCARD OPENSEA_TRANSPORT_API uint32_t get_Device_PhyBlockSize(const tDevice* M_NONNULL device);
 
+    //! \brief Sets the physical blocksize of the device.
+    //! \param[in] device Pointer to the device struct.
+    //! \param[in] phyBlockSize Physical blocksize value to set in the device struct.
     M_PARAM_RW(1)
     OPENSEA_TRANSPORT_API void set_Device_PhyBlockSize(tDevice* M_NONNULL device, uint32_t phyBlockSize);
 
+    //! \brief Gets the logical sectors per physical sector of the device.
+    //! \param[in] device Pointer to the device struct.
+    //! \retval uint16_t value for the logical sectors per physical sector.
+    //! \retval 1 if the device pointer is NULL or physical blocksize is not set.
     M_PARAM_RO(1)
     M_NODISCARD OPENSEA_TRANSPORT_API M_PURE_FUNC uint16_t
     get_Logical_Sectors_Per_Physical_Sector(const tDevice* M_NONNULL device) M_REPRODUCIBLE;
 
+    //! \brief Gets the child device blocksize of the device.
+    //! \param[in] device Pointer to the device struct.
+    //! \retval uint32_t value for the child device blocksize.
+    //! \retval 1 if the device pointer is NULL or the bridge info is not valid.
     M_PARAM_RO(1)
     M_NODISCARD OPENSEA_TRANSPORT_API M_PURE_FUNC uint32_t get_Device_Child_BlockSize(const tDevice* M_NONNULL device)
         M_REPRODUCIBLE;
 
+    //! \brief Sets the child device blocksize of the device.
+    //! \param[in] device Pointer to the device struct.
+    //! \param[in] blockSize Blocksize value to set in the child device struct.
+    //! \note This is typically used for USB devices and others with a SCSI translator present. Since a SATL
+    //! may provide a translation (for example masking to show as 4K blocks instead of 512B), this may report
+    //! a different value than the translated device blocksize.
     M_PARAM_RW(1)
     OPENSEA_TRANSPORT_API void set_Device_Child_BlockSize(tDevice* M_NONNULL device, uint32_t blockSize);
 
+    //! \brief Gets the child device physical blocksize of the device.
+    //! \param[in] device Pointer to the device struct.
+    //! \retval uint32_t value for the child device physical blocksize.
+    //! \retval 1 if the device pointer is NULL or the bridge info is not valid.
     M_PARAM_RO(1)
     M_NODISCARD OPENSEA_TRANSPORT_API M_PURE_FUNC uint32_t
     get_Device_Child_PhyBlockSize(const tDevice* M_NONNULL device) M_REPRODUCIBLE;
 
+    //! \brief Sets the child device physical blocksize of the device.
+    //! \param[in] device Pointer to the device struct.
+    //! \param[in] phyBlockSize Physical blocksize value to set in the child device struct.
+    //! \note The child device physical blocksize may not be available on some interfaces or devices.
     M_PARAM_RW(1)
     OPENSEA_TRANSPORT_API void set_Device_Child_PhyBlockSize(tDevice* M_NONNULL device, uint32_t phyBlockSize);
 
+    //! \brief Gets the number of logical sectors per physical sector for the child device.
+    //! \param[in] device Pointer to the device struct.
+    //! \retval uint16_t value for the number of logical sectors per physical sector.
+    //! \retval 1 if the device pointer is NULL or the bridge info is not valid.
     M_PARAM_RO(1)
     M_NODISCARD OPENSEA_TRANSPORT_API M_PURE_FUNC uint16_t
     get_Child_Logical_Sectors_Per_Physical_Sector(const tDevice* M_NONNULL device) M_REPRODUCIBLE;
 
+    //! \brief Gets the sector alignment of the device.
+    //! \param[in] device Pointer to the device struct.
+    //! \retval uint16_t value for the sector alignment.
+    //! \retval 0 if the device pointer is NULL or the bridge info is not valid.
+    //! \note Standards allowed for different logical sector alignments within a physical sector
+    //! around the Windows XP days in order to allow drivers/operating systems to optimize their performance
+    //! and minimize read-modify-write operations and performance penalties when using MBR partitioning at those times.
+    //! Modern devices typically do not use different alignments anymore and will report 0.
     M_PARAM_RO(1)
     M_NODISCARD OPENSEA_TRANSPORT_API M_PURE_FUNC uint16_t get_Device_Sector_Alignment(const tDevice* M_NONNULL device)
         M_REPRODUCIBLE;
 
+    //! \brief Sets the sector alignment of the device.
+    //! \param[in] device Pointer to the device structure
+    //! \param[in] sectorAlignment Value of the sector alignment to set
     M_PARAM_RW(1)
     OPENSEA_TRANSPORT_API void set_Device_Sector_Alignment(tDevice* M_NONNULL device, uint16_t sectorAlignment);
 
+    //! \brief Get the sector alignment of the child device
+    //! \param[in] device Pointer to the device struct.
+    //! \retval uint16_t value for the sector alignment of the child device.
+    //! \retval 0 if the device pointer is NULL or the bridge info is not valid.
+    //! \note Modern devices typically do not use different alignments anymore and will report 0.
+    //! \note This function retrieves the sector alignment of the child device associated with the given tDevice. This value
+    //! may or may not be masked by a SATL or other translator.
     M_PARAM_RO(1)
     M_NODISCARD OPENSEA_TRANSPORT_API M_PURE_FUNC uint16_t
     get_Device_Child_Sector_Alignment(const tDevice* M_NONNULL device) M_REPRODUCIBLE;
 
+    //! \brief Sets the sector alignment of the child device.
+    //! \param[in] device Pointer to the device structure
+    //! \param[in] sectorAlignment Value of the sector alignment to set
     M_PARAM_RW(1)
     OPENSEA_TRANSPORT_API void set_Device_Child_Sector_Alignment(tDevice* M_NONNULL device, uint16_t sectorAlignment);
 
-    //-----------------------------------------------------------------------------
-    //
-    //  get_Device_MaxLba(uint64_t* maxLba, tDevice* device)
-    //
-    //! \brief  Returns MaxLba from tDevice structure.
-    //
-    //  Entry:
-    //!   \param[in] maxLba = Pointer to the maxLba variable.
-    //!   \param[in] device = pointer to the device struct.
-    //
-    //  Exit:
-    //!   \return int SUCCESS if passes !SUCCESS if maxLba pointer NULL
-    //
-    //-----------------------------------------------------------------------------
+    //! \brief Get the maximum LBA of the device.
+    //! \param[out] maxLba Pointer to the variable to store the maximum LBA.
+    //! \param[in] device Pointer to the device structure.
+    //! \retval 0 if the operation succeeds
+    //! \retval -1 if maxLba pointer is NULL or device pointer is NULL
+    //! \note Add one to this value if using it to calculate capacity. This is the last addressable block or
+    //! valid value to pass in a read or write command for a single block. Values larger than this will cause
+    //! devices to report ID/Address not found.
     M_PARAM_RW(1)
     M_PARAM_RO(2)
     M_NODISCARD OPENSEA_TRANSPORT_API int32_t get_Device_MaxLba(uint64_t* M_NONNULL      maxLba,
                                                                 const tDevice* M_NONNULL device);
 
+    //! \brief Returns the device MaxLba of the device
+    //! \param[in] Pointer to the device structure
+    //! \return uint64_t value of the maximum LBA of the device.
+    //! \retval 0 is returned if the device pointer is NULL
+    //! \note A device that is format corrupt will also report zero since there are no addressable
+    //! blocks on the device until it has received the format command.
     M_PARAM_RO(1)
     M_NODISCARD OPENSEA_TRANSPORT_API M_PURE_FUNC uint64_t return_Device_MaxLba(const tDevice* M_NONNULL device)
         M_REPRODUCIBLE;
 
+    //! \brief Sets the maximum LBA of the device.
+    //! \param[in] device Pointer to the device structure
+    //! \param[in] maxLba Value of the maximum LBA to set
+    //! \note This function does not perform any validation on the maxLba value.
     M_PARAM_RW(1)
     OPENSEA_TRANSPORT_API void set_Device_MaxLba(tDevice* M_NONNULL device, uint64_t maxLba);
 
+    //! \brief Gets the maximum LBA of the child device.
+    //! \param[out] maxLba Pointer to the variable to store the maximum LBA.
+    //! \param[in] device Pointer to the device structure.
+    //! \retval 0 if the operation succeeds
+    //! \retval -1 if maxLba pointer is NULL or device pointer is NULL
+    //! \note Add one to this value if using it to calculate capacity. This is the last addressable block or
+    //! valid value to pass in a read or write command for a single block. Values larger than this will cause
+    //! devices to report ID/Address not found. 
+    //! \note A child device may report something different if the SATL or other translator performs address translation.
     M_PARAM_RW(1)
     M_PARAM_RO(2)
     M_NODISCARD OPENSEA_TRANSPORT_API int32_t get_Device_Child_MaxLba(uint64_t* M_NONNULL      maxLba,
                                                                       const tDevice* M_NONNULL device);
 
+    //! \brief Returns the maximum LBA of the child device.
+    //! \param[in] device Pointer to the device structure.
+    //! \retval Maximum LBA of the child device.
+    //! \retval 0 if the device is NULL or the bridge info is not valid
+    //! \note Add one to this value if using it to calculate capacity. This is the last addressable block or
+    //! valid value to pass in a read or write command for a single block. Values larger than this will cause
+    //! devices to report ID/Address not found. 
+    //! \note A child device may report something different if the SATL or other translator performs address translation.
     M_PARAM_RO(1)
     M_NODISCARD OPENSEA_TRANSPORT_API M_PURE_FUNC uint64_t return_Device_Child_MaxLba(const tDevice* M_NONNULL device)
         M_REPRODUCIBLE;
 
+    //! \brief Sets the maximum LBA of the child device.
+    //! \param[in] device Pointer to the device structure.
+    //! \param[in] maxLba Value of the maximum LBA to set
+    //! \note This function does not perform any validation on the maxLba value.
     M_PARAM_RW(1)
     OPENSEA_TRANSPORT_API void set_Device_Child_MaxLba(tDevice* M_NONNULL device, uint64_t maxLba);
 
-    //-----------------------------------------------------------------------------
-    //
-    //  get_Device_LUN(tDevice *device)
-    //
-    //! \brief  Returns LUN from tDevice structure.
-    //
-    //  Entry:
-    //!   \param[in] device = pointer to the device struct.
-    //
-    //  Exit:
-    //!   \return uint32_t value LUN from device struct
-    //
-    //-----------------------------------------------------------------------------
+    //! \brief Returns the LUN (logical unit number) of the device.
+    //! \param[in] device Pointer to the device structure.
+    //! \retval LUN of the device.
+    //! \retval 0 if the device is NULL or LUN is not set or has no meaning on this type of device.
     M_PARAM_RO(1)
     M_NODISCARD OPENSEA_TRANSPORT_API M_PURE_FUNC uint32_t get_Device_LUN(const tDevice* M_NONNULL device)
         M_REPRODUCIBLE;
 
-    //-----------------------------------------------------------------------------
-    //
-    //  get_Device_serialNumber(char* dest_serialNumber, tDevice* device)
-    //
-    //! \brief  Returns copy of serialNumber in tDevice.
-    //
-    //  Entry:
-    //!   \param[in] dest_serialNumber = Pointer to the destination array where serialNumber is to be copied.
-    //!   \param[in] device = pointer to the device struct.
-    //
-    //  Exit:
-    //!   \return int32_t number of bytes copied.
-    //
-    //-----------------------------------------------------------------------------
+    //! \brief Retrieves the serial number of the device.
+    //! \param[in] dest_serialNumber Pointer to the destination array where the serial number will be copied.
+    //! \param[in] dest_len Length of the destination array.
+    //! \param[in] device Pointer to the device structure.
+    //! \retval Number of bytes copied to the destination array.
+    //! \retval 0 if dest_serialNumber is NULL or the copy fails.
     M_PARAM_RW_SIZE(1, 2)
     M_PARAM_RO(3)
     M_NODISCARD OPENSEA_TRANSPORT_API int32_t get_Device_serialNumber(char* M_NONNULL          dest_serialNumber,
                                                                       size_t                   dest_len,
                                                                       const tDevice* M_NONNULL device);
 
-    //-----------------------------------------------------------------------------
-    //
-    //  get_Device_serialNumber_length()
-    //
-    //! \brief  Returns string size of serialNumber string in tDevice.
-    //
-    //  Entry:
-    //!   \param[in] none
-    //
-    //  Exit:
-    //!   \return size_t size of string in device struct.
-    //
-    //-----------------------------------------------------------------------------
+    //! \brief Returns the serial number of the device.
+    //! \param[in] device Pointer to the device structure.
+    //! \retval Pointer to the serial number string.
+    //! \retval Empty string if the device is NULL or the serial number is not set.
+    //! \note The returned string is owned by the device structure and should not be modified or freed by the caller.
+    M_PARAM_RO(1)
+    M_NODISCARD
+    M_RETURNS_NONNULL
+    OPENSEA_TRANSPORT_API M_PURE_FUNC const char* M_NONNULL return_Device_Serial_Number(const tDevice* M_NONNULL device) M_REPRODUCIBLE;
+
+    //! \brief Sets the serial number of the device.
+    //! \param[in] device Pointer to the device structure.
+    //! \param[in] serialnumber Pointer to the serial number string to be set. Must be null terminated
+    //! \retval SUCCESS if the serial number was successfully set.
+    //! \retval BAD_PARAMETER if the device or serial number is NULL.
+    //! \retval STRING_TRUNCATED if the serial number was truncated.
+    M_PARAM_RW(1)
+    M_PARAM_RO(2)
+    M_NULL_TERM_STRING(2)
+    M_NODISCARD OPENSEA_TRANSPORT_API eReturnValues set_Device_Serial_Number(tDevice * M_NONNULL device, const char* M_NONNULL serialnumber);
+
+    //! \brief Sets the serial number of the device with a specified length.
+    //! \param[in] device Pointer to the device structure.
+    //! \param[in] serialnumber Pointer to the serial number string to be set. Does not need null termination. Copies until null or length reached.
+    //! \param[in] length Length of the serial number string.
+    //! \retval SUCCESS if the serial number was successfully set.
+    //! \retval BAD_PARAMETER if the device or serial number is NULL or length is 0.
+    //! \retval STRING_TRUNCATED if the serial number was truncated.
+    M_PARAM_RW(1)
+    M_PARAM_RO_SIZE(2, 3)
+    M_NODISCARD OPENSEA_TRANSPORT_API eReturnValues set_Device_Serial_Number_Length(tDevice * M_NONNULL device, const char* M_NONNULL serialnumber, size_t length);
+
+    //! \brief Returns the child serial number of the device.
+    //! \param[in] device Pointer to the device structure.
+    //! \retval Pointer to the child serial number string. Returns an empty string if the device is NULL or the bridge info is not valid.
+    //! \note The returned string is owned by the device structure and should not be modified or freed by the caller.
+    M_PARAM_RO(1)
+    M_NODISCARD
+    M_RETURNS_NONNULL
+    OPENSEA_TRANSPORT_API M_PURE_FUNC const char* M_NONNULL return_Device_Child_Serial_Number(const tDevice* M_NONNULL device) M_REPRODUCIBLE;
+
+    //! \brief Sets the child serial number of the device.
+    //! \param[in] device Pointer to the device structure.
+    //! \param[in] serialnumber Pointer to the serial number string to be set. Must be null terminated.
+    //! \retval SUCCESS if the serial number was successfully set.
+    //! \retval BAD_PARAMETER if the device or serial number is NULL.
+    //! \retval STRING_TRUNCATED if the serial number was truncated.
+    //! \note A successful set also marks the bridge info in the device as valid.
+    M_PARAM_RW(1)
+    M_PARAM_RO(2)
+    M_NULL_TERM_STRING(2)
+    M_NODISCARD OPENSEA_TRANSPORT_API eReturnValues set_Device_Child_Serial_Number(tDevice * M_NONNULL device, const char* M_NONNULL serialnumber);
+
+    //! \brief Sets the child serial number of the device with a specified length.
+    //! \param[in] device Pointer to the device structure.
+    //! \param[in] serialnumber Pointer to the serial number string to be set. Does not need null termination. Copies until null or length reached.
+    //! \param[in] length Length of the serial number string.
+    //! \retval SUCCESS if the serial number was successfully set.
+    //! \retval BAD_PARAMETER if the device or serial number is NULL or length is 0.
+    //! \retval STRING_TRUNCATED if the serial number was truncated.
+    //! \note A successful set also marks the bridge info in the device as valid.
+    M_PARAM_RW(1)
+    M_PARAM_RO_SIZE(2, 3)
+    M_NODISCARD OPENSEA_TRANSPORT_API eReturnValues set_Device_Child_Serial_Number_Length(tDevice * M_NONNULL device, const char* M_NONNULL serialnumber, size_t length);
+
+    //! \brief Returns the length of the serial number string in the device.
+    //! \retval size_t Length of the serial number string, including the null terminator.
+    //! \note This length is constant and defined by SERIAL_NUM_LEN + 1.
     M_NODISCARD OPENSEA_TRANSPORT_API M_CONST_FUNC size_t get_Device_serialNumber_length(void) M_UNSEQUENCED;
 
-    //-----------------------------------------------------------------------------
-    //
-    //  get_Device_T10_vendor_ident(char* dest_T10_vendor_ident, tDevice* device)
-    //
-    //! \brief  Returns copy of T10_vendor_ident in tDevice.
-    //
-    //  Entry:
-    //!   \param[in] dest_serialNumber = Pointer to the destination array where T10_vendor_ident is to be copied.
-    //!   \param[in] device = pointer to the device struct.
-    //
-    //  Exit:
-    //!   \return int32_t number of bytes copied.
-    //
-    //-----------------------------------------------------------------------------
+    //! \brief Retrieves the T10 vendor identifier string from the device.
+    //! \param[in] dest_T10_vendor_ident Pointer to the destination array where the T10 vendor identifier will be copied.
+    //! \param[in] dest_len Length of the destination array.
+    //! \param[in] device Pointer to the device structure.
+    //! \retval int32_t Number of bytes copied to the destination array.
+    //! \retval 0 if an error occurs.
     M_PARAM_RW_SIZE(1, 2)
     M_PARAM_RO(3)
     M_NODISCARD OPENSEA_TRANSPORT_API int32_t get_Device_T10_vendor_ident(char* M_NONNULL dest_T10_vendor_ident,
                                                                           size_t          dest_len,
                                                                           const tDevice* M_NONNULL device);
 
-    //-----------------------------------------------------------------------------
-    //
-    //  get_Device_T10_vendor_ident_length()
-    //
-    //! \brief  Returns string size of T10_vendor_ident string in tDevice.
-    //
-    //  Entry:
-    //!   \param[in] none
-    //
-    //  Exit:
-    //!   \return size_t size of string in device struct.
-    //
-    //-----------------------------------------------------------------------------
+    //! \brief Sets the vendor ID of the device.
+    //! \param[in] device Pointer to the device structure.
+    //! \param[in] vendorID Pointer to the vendor ID string to be set. Must be NULL terminated
+    //! \retval SUCCESS if the vendor ID was successfully set.
+    //! \retval BAD_PARAMETER if the device or vendor ID is NULL.
+    //! \retval STRING_TRUNCATED if the vendor ID was truncated.
+    M_PARAM_RW(1)
+    M_PARAM_RO(2)
+    M_NULL_TERM_STRING(2)
+    M_NODISCARD OPENSEA_TRANSPORT_API eReturnValues set_Device_Vendor_ID(tDevice * M_NONNULL device, const char* M_NONNULL vendorID);
+
+    //! \brief Sets the vendor ID of the device with a specified length.
+    //! \param[in] device Pointer to the device structure.
+    //! \param[in] vendorID Pointer to the vendor ID string to be set. May be null terminated. Copies until null or length is reached.
+    //! \param[in] length Length of the vendor ID string.
+    //! \retval SUCCESS if the vendor ID was successfully set.
+    //! \retval BAD_PARAMETER if the device or vendor ID is NULL.
+    //! \retval STRING_TRUNCATED if the vendor ID was truncated.
+    M_PARAM_RW(1)
+    M_PARAM_RO_SIZE(2, 3)
+    M_NODISCARD OPENSEA_TRANSPORT_API eReturnValues set_Device_Vendor_ID_Length(tDevice * M_NONNULL device, const char* M_NONNULL vendorID, size_t length);
+
+    //! \brief Returns the length of the T10 vendor identification string in the device structure.
+    //! \retval size_t Length of the T10 vendor identification string, including the null terminator.
     M_NODISCARD OPENSEA_TRANSPORT_API M_CONST_FUNC size_t get_Device_T10_vendor_ident_length(void) M_UNSEQUENCED;
 
-    //-----------------------------------------------------------------------------
-    //
-    //  get_Device_product_identification(char* dest_product_identification, tDevice* device)
-    //
-    //! \brief  Returns copy of product_identification in tDevice.
-    //
-    //  Entry:
-    //!   \param[in] dest_serialNumber = Pointer to the destination array where product_identification is to be copied.
-    //!   \param[in] device = pointer to the device struct.
-    //
-    //  Exit:
-    //!   \return int32_t number of bytes copied.
-    //
-    //-----------------------------------------------------------------------------
+    //! \brief Returns the vendor ID of the device.
+    //! \param[in] device Pointer to the device structure.
+    //! \retval const char* Pointer to the vendor ID string. Returns an empty string if the device is NULL.
+    //! \note The returned string is owned by the device structure and should not be modified or freed by the caller.
+    M_PARAM_RO(1)
+    M_NODISCARD
+    M_RETURNS_NONNULL
+    OPENSEA_TRANSPORT_API M_PURE_FUNC const char* M_NONNULL return_Device_Vendor_ID(const tDevice* M_NONNULL device) M_REPRODUCIBLE;
+
+    //! \brief Returns the product identification string of the device. Also known as the model number.
+    //! \param[in] dest_product_identification Pointer to the destination array where the product identification string will be copied.
+    //! \param[in] dest_len Length of the destination array.
+    //! \param[in] device Pointer to the device structure.
+    //! \retval int32_t Number of bytes copied. Returns a 0 if an error occurs.
     M_PARAM_RW_SIZE(1, 2)
     M_PARAM_RO(3)
     M_NODISCARD OPENSEA_TRANSPORT_API int32_t
@@ -5529,89 +5631,191 @@ typedef errno_t lasterror_t; // errno in POSIX OSs
                                       size_t                   dest_len,
                                       const tDevice* M_NONNULL device);
 
-    //-----------------------------------------------------------------------------
-    //
-    //  get_Device_product_identification_length()
-    //
-    //! \brief  Returns string size of product_identification string in tDevice.
-    //
-    //  Entry:
-    //!   \param[in] none
-    //
-    //  Exit:
-    //!   \return size_t size of string in device struct.
-    //
-    //-----------------------------------------------------------------------------
+    //! \brief Returns the product ID of the device.
+    //! \param[in] device Pointer to the device structure.
+    //! \retval const char* Pointer to the product ID string. Returns an empty string if the device is NULL.
+    //! \note The returned string is owned by the device structure and should not be modified or freed by the caller.
+    M_PARAM_RO(1)
+    M_NODISCARD
+    M_RETURNS_NONNULL
+    OPENSEA_TRANSPORT_API M_PURE_FUNC const char* M_NONNULL return_Device_Product_ID(const tDevice* M_NONNULL device) M_REPRODUCIBLE;
+
+    //! \brief Returns the child product ID of the device.
+    //! \param[in] device Pointer to the device structure.
+    //! \retval const char* Pointer to the child product ID string.
+    //! \retval Empty string if the device is NULL or the bridge info is not valid.
+    //! \note The returned string is owned by the device structure and should not be modified or freed by the caller.
+    M_PARAM_RO(1)
+    M_NODISCARD
+    M_RETURNS_NONNULL
+    OPENSEA_TRANSPORT_API M_PURE_FUNC const char* M_NONNULL return_Device_Child_Product_ID(const tDevice* M_NONNULL device) M_REPRODUCIBLE;
+
+    //! \brief Sets the product ID of the device.
+    //! \param[in] device Pointer to the device structure.
+    //! \param[in] productID Pointer to the product ID string.
+    //! \retval SUCCESS if the product ID was successfully set.
+    //! \retval BAD_PARAMETER if the device or product ID is NULL.
+    //! \retval STRING_TRUNCATED if the product ID was truncated.
+    M_PARAM_RW(1)
+    M_PARAM_RO(2)
+    M_NULL_TERM_STRING(2)
+    M_NODISCARD OPENSEA_TRANSPORT_API eReturnValues set_Device_Product_ID(tDevice * M_NONNULL device, const char* M_NONNULL productID);
+
+    //! \brief Sets the product ID of the device with a specified length.
+    //! \param[in] device Pointer to the device structure.
+    //! \param[in] productID Pointer to the product ID string.
+    //! \param[in] length Length of the product ID string.
+    //! \retval SUCCESS if the product ID was successfully set.
+    //! \retval BAD_PARAMETER if the device or product ID is NULL.
+    //! \retval STRING_TRUNCATED if the product ID was truncated.
+    M_PARAM_RW(1)
+    M_PARAM_RO_SIZE(2, 3)
+    M_NODISCARD OPENSEA_TRANSPORT_API eReturnValues set_Device_Product_ID_Length(tDevice * M_NONNULL device, const char* M_NONNULL productID, size_t length);
+
+    //! \brief Sets the child product ID of the device.
+    //! \param[in] device Pointer to the device structure.
+    //! \param[in] productID Pointer to the child product ID string.
+    //! \retval SUCCESS if the child product ID was successfully set.
+    //! \retval BAD_PARAMETER if the device or child product ID is NULL.
+    //! \retval STRING_TRUNCATED if the child product ID was truncated.
+    //! \note A successful set also marks the bridge info in the device as valid.
+    M_PARAM_RW(1)
+    M_PARAM_RO(2)
+    M_NULL_TERM_STRING(2)
+    M_NODISCARD OPENSEA_TRANSPORT_API eReturnValues set_Device_Child_Product_ID(tDevice * M_NONNULL device, const char* M_NONNULL productID);
+
+    //! \brief Sets the child product ID of the device with a specified length.
+    //! \param[in] device Pointer to the device structure.
+    //! \param[in] productID Pointer to the child product ID string.
+    //! \param[in] length Length of the child product ID string.
+    //! \retval SUCCESS if the child product ID was successfully set.
+    //! \retval BAD_PARAMETER if the device or child product ID is NULL.
+    //! \retval STRING_TRUNCATED if the child product ID was truncated.
+    //! \note A successful set also marks the bridge info in the device as valid.
+    M_PARAM_RW(1)
+    M_PARAM_RO_SIZE(2, 3)
+    M_NODISCARD OPENSEA_TRANSPORT_API eReturnValues set_Device_Child_Product_ID_Length(tDevice * M_NONNULL device, const char* M_NONNULL productID, size_t length);
+
+    //! \brief Returns the length of the product identification string in the device.
+    //! \retval size_t Length of the product identification string.
     M_NODISCARD OPENSEA_TRANSPORT_API M_CONST_FUNC size_t get_Device_product_identification_length(void) M_UNSEQUENCED;
 
-    //-----------------------------------------------------------------------------
-    //
-    //  get_Device_product_revision(char* dest_product_revision, tDevice* device)
-    //
-    //! \brief  Returns copy of product_revision in tDevice.
-    //
-    //  Entry:
-    //!   \param[in] dest_serialNumber = Pointer to the destination array where product_revision is to be copied.
-    //!   \param[in] device = pointer to the device struct.
-    //
-    //  Exit:
-    //!   \return int32_t number of bytes copied.
-    //
-    //-----------------------------------------------------------------------------
+    //! \brief Retrieves the product revision string from the device. Also known as the firmware version.
+    //! \param[in] dest_product_revision Pointer to the destination array where the product revision string will be copied.
+    //! \param[in] dest_len Length of the destination array.
+    //! \param[in] device Pointer to the device structure.
+    //! \retval int32_t Number of bytes copied. Returns 0 if the destination pointer is NULL or the copy fails.
     M_PARAM_RW_SIZE(1, 2)
     M_PARAM_RO(3)
     M_NODISCARD OPENSEA_TRANSPORT_API int32_t get_Device_product_revision(char* M_NONNULL dest_product_revision,
                                                                           size_t          dest_len,
                                                                           const tDevice* M_NONNULL device);
 
-    //-----------------------------------------------------------------------------
-    //
-    //  get_Device_product_revision_length()
-    //
-    //! \brief  Returns string size of product_revision string in tDevice.
-    //
-    //  Entry:
-    //!   \param[in] none
-    //
-    //  Exit:
-    //!   \return size_t size of string in device struct.
-    //
-    //-----------------------------------------------------------------------------
+    //! \brief Returns the device product revision string. Also known as the firmware version.
+    //! \param[in] device Pointer to the device structure.
+    //! \retval const char* Pointer to the product revision string.
+    //! \note The returned string is owned by the device structure and should not be modified or freed by the caller.
+    M_PARAM_RO(1)
+    M_NODISCARD
+    M_RETURNS_NONNULL
+    OPENSEA_TRANSPORT_API M_PURE_FUNC const char* M_NONNULL return_Device_Product_Revision(const tDevice* M_NONNULL device) M_REPRODUCIBLE;
+
+    //! \brief Returns the child device product revision string. Also known as the firmware version.
+    //! \param[in] device Pointer to the device structure.
+    //! \retval const char* Pointer to the child product revision string.
+    //! \note The returned string is owned by the device structure and should not be modified or freed by the caller.
+    M_PARAM_RO(1)
+    M_NODISCARD
+    M_RETURNS_NONNULL
+    OPENSEA_TRANSPORT_API M_PURE_FUNC const char* M_NONNULL return_Device_Child_Product_Revision(const tDevice* M_NONNULL device) M_REPRODUCIBLE;
+
+    //! \brief Sets the device product revision string. Also known as the firmware version.
+    //! \param[in] device Pointer to the device structure.
+    //! \param[in] productRev Pointer to the product revision string.
+    //! \retval SUCCESS if the product revision was successfully set.
+    //! \retval BAD_PARAMETER if the device or product revision is NULL.
+    //! \retval STRING_TRUNCATED if the product revision was truncated.
+    M_PARAM_RW(1)
+    M_PARAM_RO(2)
+    M_NULL_TERM_STRING(2)
+    M_NODISCARD OPENSEA_TRANSPORT_API eReturnValues set_Device_Product_Revision(tDevice * M_NONNULL device, const char* M_NONNULL productRev);
+
+    //! \brief Sets the device product revision string with a specified length. Also known as the firmware version.
+    //! \param[in] device Pointer to the device structure.
+    //! \param[in] productRev Pointer to the product revision string.
+    //! \param[in] length Length of the product revision string.
+    //! \retval SUCCESS if the product revision was successfully set.
+    //! \retval BAD_PARAMETER if the device or product revision is NULL.
+    //! \retval STRING_TRUNCATED if the product revision was truncated.
+    M_PARAM_RW(1)
+    M_PARAM_RO_SIZE(2, 3)
+    M_NODISCARD OPENSEA_TRANSPORT_API eReturnValues set_Device_Product_Revision_Length(tDevice * M_NONNULL device, const char* M_NONNULL productRev, size_t length);
+
+    //! \brief Sets the child device product revision string. Also known as the firmware version.
+    //! \param[in] device Pointer to the device structure.
+    //! \param[in] productRev Pointer to the product revision string.
+    //! \retval SUCCESS if the product revision was successfully set.
+    //! \retval BAD_PARAMETER if the device or product revision is NULL.
+    //! \retval STRING_TRUNCATED if the product revision was truncated.
+    //! \note A successful set also marks the bridge info in the device as valid.
+    M_PARAM_RW(1)
+    M_PARAM_RO(2)
+    M_NULL_TERM_STRING(2)
+    M_NODISCARD OPENSEA_TRANSPORT_API eReturnValues set_Device_Child_Product_Revision(tDevice * M_NONNULL device, const char* M_NONNULL productRev);
+
+    //! \brief Sets the child device product revision string with a specified length. Also known as the firmware version.
+    //! \param[in] device Pointer to the device structure.
+    //! \param[in] productRev Pointer to the product revision string.
+    //! \param[in] length Length of the product revision string.
+    //! \retval SUCCESS if the product revision was successfully set.
+    //! \retval BAD_PARAMETER if the device or product revision is NULL.
+    //! \retval STRING_TRUNCATED if the product revision was truncated.
+    //! \note A successful set also marks the bridge info in the device as valid.
+    M_PARAM_RW(1)
+    M_PARAM_RO_SIZE(2, 3)
+    M_NODISCARD OPENSEA_TRANSPORT_API eReturnValues set_Device_Child_Product_Revision_Length(tDevice * M_NONNULL device, const char* M_NONNULL productRev, size_t length);
+
+    //! \brief Returns the length of the product revision string in the device structure.
+    //! \retval size_t Length of the product revision string.
     M_NODISCARD OPENSEA_TRANSPORT_API M_CONST_FUNC size_t get_Device_product_revision_length(void) M_UNSEQUENCED;
 
-    //-----------------------------------------------------------------------------
-    //
-    //  get_Device_worldWideName(uint64_t* worldWideName, tDevice* device)
-    //
-    //! \brief  Returns worldWideName from tDevice structure.
-    //
-    //  Entry:
-    //!   \param[in] worldWideName = Pointer to the worldWideName variable.
-    //!   \param[in] device = pointer to the device struct.
-    //
-    //  Exit:
-    //!   \return int SUCCESS if passes !SUCCESS if worldWideName pointer NULL
-    //
-    //-----------------------------------------------------------------------------
+    //! \brief Retrieves the world wide name of the device.
+    //! \param[out] worldWideName Pointer to the variable where the world wide name will be stored.
+    //! \param[in] device Pointer to the device structure.
+    //! \retval 0 if the world wide name was successfully retrieved.
+    //! \retval -1 if the worldWideName pointer is NULL.
     M_PARAM_RW(1)
     M_PARAM_RO(2)
     M_NODISCARD OPENSEA_TRANSPORT_API int32_t get_Device_worldWideName(uint64_t* M_NONNULL      worldWideName,
                                                                        const tDevice* M_NONNULL device);
 
-    //-----------------------------------------------------------------------------
-    //
-    //  get_Device_lastCommandSenseData(uint8_t* dest_lastCommandSenseData, tDevice* device)
-    //
-    //! \brief  Returns copy of lastCommandSenseData in tDevice.
-    //
-    //  Entry:
-    //!   \param[in] dest_serialNumber = Pointer to the destination array where lastCommandSenseData is to be copied.
-    //!   \param[in] device = pointer to the device struct.
-    //
-    //  Exit:
-    //!   \return int32_t number of bytes copied.
-    //
-    //-----------------------------------------------------------------------------
+    //! \brief Returns the child device world wide name.
+    //! \param[in] device Pointer to the device structure.
+    //! \retval uint64_t World wide name of the child device.
+    //! \retval 0 if the device is NULL or the bridge info is not valid
+    //! \note old devices may not have a WWN. If the device uses NAA format 6 (extended) this is only the first 64 bits.
+    M_PARAM_RO(1)
+    M_NODISCARD OPENSEA_TRANSPORT_API M_PURE_FUNC uint64_t return_Device_Child_WorldWideName(const tDevice* M_NONNULL device)
+        M_REPRODUCIBLE;
+
+    //! \brief Sets the device World Wide Name value
+    //! \param[in] device Pointer to the device structure.
+    //! \param[in] worldWideName The world wide name value to set for the device.
+    M_PARAM_RW(1)
+    OPENSEA_TRANSPORT_API void set_Device_WorldWideName(tDevice *M_NONNULL device, uint64_t worldWideName);
+
+    //! \brief Sets the child device World Wide Name value
+    //! \param[in] device Pointer to the device structure.
+    //! \param[in] worldWideName The world wide name value to set for the child device.
+    M_PARAM_RW(1)
+    OPENSEA_TRANSPORT_API void set_Device_Child_WorldWideName(tDevice *M_NONNULL device, uint64_t worldWideName);
+
+    //! \brief Returns a copy of the last command sense data from the device.
+    //! \param[in] dest_lastCommandSenseData Pointer to the destination array where the last command sense data will be copied.
+    //! \param[in] dest_len Size of the destination array.
+    //! \param[in] device Pointer to the device structure.
+    //! \retval int32_t Number of bytes copied.
+    //! \retval 0 if device is NULL or dest_lastCommandSenseData is NULL.
     M_PARAM_WO_SIZE(1, 2)
     M_PARAM_RO(3)
     M_NODISCARD OPENSEA_TRANSPORT_API int32_t
@@ -5619,160 +5823,82 @@ typedef errno_t lasterror_t; // errno in POSIX OSs
                                     size_t                   dest_len,
                                     const tDevice* M_NONNULL device);
 
-    //-----------------------------------------------------------------------------
-    //
-    //  get_Device_lastCommandSenseData_length()
-    //
-    //! \brief  Returns byte size of lastCommandSenseData array in tDevice.
-    //
-    //  Entry:
-    //!   \param[in] none
-    //
-    //  Exit:
-    //!   \return size_t size of byte array in device struct.
-    //
-    //-----------------------------------------------------------------------------
+    //! \brief Returns the length of the last command sense data array in the device structure.
+    //! \return size_t Size of the last command sense data array.
     M_NODISCARD OPENSEA_TRANSPORT_API M_CONST_FUNC size_t get_Device_lastCommandSenseData_length(void) M_UNSEQUENCED;
 
-    //-----------------------------------------------------------------------------
-    //
-    //  get_Device_OS_Info_Last_Error(tDevice* device)
-    //
-    //! \brief  Returns OS Info Last Error in tDevice.
-    //
-    //  Entry:
-    //!   \param[in] device = pointer to the device struct.
-    //
-    //  Exit:
-    //!   \return uint32_t error value
-    //
-    //-----------------------------------------------------------------------------
+    //! \brief Returns the last error value recorded from issuing IO/system calls
+    //! using this device handle.
+    //! \returns system error value as a uint32. May require conversion to native system type before it can be passed to
+    //! translation functions for the error value.
     M_PARAM_RO(1)
     M_NODISCARD OPENSEA_TRANSPORT_API M_PURE_FUNC uint32_t
     get_Device_OS_Info_Last_Error(const tDevice* M_NONNULL device) M_REPRODUCIBLE;
 
-    //-----------------------------------------------------------------------------
-    //
-    //  set_Device_Verbosity_Level(int32_t verbosity, tDevice* device)
-    //
-    //! \brief  Sets the verbosity level in the tDevice struct.
+    //! \brief Sets the verbosity level in the tDevice struct.
+    //! \param[in] verbosity The verbose level to set. Must be one of
     //!     VERBOSITY_QUIET = 0
     //!     VERBOSITY_DEFAULT = 1
     //!     VERBOSITY_COMMAND_NAMES = 2
     //!     VERBOSITY_COMMAND_VERBOSE = 3
     //!     VERBOSITY_BUFFERS = 4
-    //
-    //  Entry:
-    //!   \param[in] verbosity = integer with verbosity level
-    //!   \param[in] device = pointer to the device struct.
-    //
-    //  Exit:
-    //!   \return int32_t non zero value if error
-    //
-    //-----------------------------------------------------------------------------
+    //! \param[in] device = pointer to the device struct.
+    //! \return int32_t non zero value if error
     M_PARAM_RW(2)
     M_NODISCARD OPENSEA_TRANSPORT_API int32_t set_Device_Verbosity_Level(int32_t verbosity, tDevice* M_NONNULL device);
 
-    //! \fn eVerbosityLevels set_tDevice_Verbosity(tDevice *M_NONNULL device, eVerbosityLevels verbosity)
     //! \brief Sets the verbosity level in the tDevice struct using the eVerbosityLevels enum.
     //! \details This function takes an already created tDevice and modifies the current verbosity level to the one
     //! specified. The previously set verbosity level is returned when this is changed. If attempting to set a level
     //! higher than the maximum value of the enum, then the highest supported level will be set. Same applies for
     //! attempting to set a level lower than the lowest value allowed by the enum.
-    //! \param device Pointer to the tDevice struct. Must not be null.
-    //! \param verbosity The verbosity level to set, specified as an eVerbosityLevels enum.
+    //! \param[in] device Pointer to the tDevice struct. Must not be null.
+    //! \param[in] verbosity The verbosity level to set, specified as an eVerbosityLevels enum.
     //! \return Previously set verbosity level. Can be stored to return to this level again later as needed.
     M_PARAM_RW(1)
     OPENSEA_TRANSPORT_API eVerbosityLevels set_tDevice_Verbosity(tDevice* M_NONNULL device, eVerbosityLevels verbosity);
 
+    //! \brief Returns the current verbosity level set for the device
+    //! \param[in] device Pointer to the tDevice structure
+    //! \returns eVerbosityLevels for the current verbose level.
     M_PARAM_RO(1)
     M_NODISCARD OPENSEA_TRANSPORT_API eVerbosityLevels get_Device_Verbosity(const tDevice* M_NONNULL device);
 
-    //-----------------------------------------------------------------------------
-    //
-    //  get_Device_os_info_scsiAddress_host(tDevice* device)
-    //
     //! \brief  Returns os_info scsiAddress host in tDevice.
-    //
-    //  Entry:
-    //!   \param[in] device = pointer to the device struct.
-    //
-    //  Exit:
-    //!   \return uint8_t os_info scsiAddress host in device struct.
-    //
-    //-----------------------------------------------------------------------------
+    //! \param[in] device = pointer to the device struct.
+    //! \return uint8_t os_info scsiAddress host in device struct.
     M_PARAM_RO(1)
     M_NODISCARD OPENSEA_TRANSPORT_API M_PURE_FUNC uint8_t
     get_Device_os_info_scsiAddress_host(const tDevice* M_NONNULL device) M_REPRODUCIBLE;
 
-    //-----------------------------------------------------------------------------
-    //
-    //  get_Device_os_info_scsiAddress_host(tDevice* device)
-    //
     //! \brief  Returns os_info scsiAddress channel in tDevice.
-    //
-    //  Entry:
-    //!   \param[in] device = pointer to the device struct.
-    //
-    //  Exit:
-    //!   \return uint8_t os_info scsiAddress channel in device struct.
-    //
-    //-----------------------------------------------------------------------------
+    //! \param[in] device = pointer to the device struct.
+    //! \return uint8_t os_info scsiAddress channel in device struct.
     M_PARAM_RO(1)
     M_NODISCARD OPENSEA_TRANSPORT_API M_PURE_FUNC uint8_t
     get_Device_os_info_scsiAddress_channel(const tDevice* M_NONNULL device) M_REPRODUCIBLE;
 
-    //-----------------------------------------------------------------------------
-    //
-    //  get_Device_os_info_scsiAddress_host(tDevice* device)
-    //
     //! \brief  Returns os_info scsiAddress target in tDevice.
-    //
-    //  Entry:
-    //!   \param[in] device = pointer to the device struct.
-    //
-    //  Exit:
-    //!   \return uint8_t os_info scsiAddress target in device struct.
-    //
-    //-----------------------------------------------------------------------------
+    //! \param[in] device = pointer to the device struct.
+    //! \return uint8_t os_info scsiAddress target in device struct.
     M_PARAM_RO(1)
     M_NODISCARD OPENSEA_TRANSPORT_API M_PURE_FUNC uint8_t
     get_Device_os_info_scsiAddress_target(const tDevice* M_NONNULL device) M_REPRODUCIBLE;
 
-    //-----------------------------------------------------------------------------
-    //
-    //  get_Device_os_info_scsiAddress_host(tDevice* device)
-    //
     //! \brief  Returns os_info scsiAddress lun in tDevice.
-    //
-    //  Entry:
-    //!   \param[in] device = pointer to the device struct.
-    //
-    //  Exit:
-    //!   \return uint8_t os_info scsiAddress lun in device struct.
-    //
-    //-----------------------------------------------------------------------------
+    //! \param[in] device = pointer to the device struct.
+    //! \return uint8_t os_info scsiAddress lun in device struct.
     M_PARAM_RO(1)
     M_NODISCARD OPENSEA_TRANSPORT_API M_PURE_FUNC uint8_t
     get_Device_os_info_scsiAddress_lun(const tDevice* M_NONNULL device) M_REPRODUCIBLE;
 
 #if defined(_DEBUG)
-    // This function is more for debugging than anything else!
+    //! \brief Prints the size of the tDevice structure for debugging purposes.
     void print_tDevice_Size(void);
 #endif //_DEBUG
 
-    //-----------------------------------------------------------------------------
-    //
-    //  print_Low_Level_Info(const tDevice* M_NONNULL device)
-    //
-    //! \brief   Description:  Printfs out useful low-level information from the device structure to the screen
-    //
-    //  Entry:
-    //!   \param[in] device = file descriptor from an opened device
-    //!
-    //  Exit:
-    //
-    //-----------------------------------------------------------------------------
+    //! \brief Prints out useful low-level information from the device structure to the screen
+    //! \param[in] device = file descriptor from an opened device
     M_PARAM_RO(1) OPENSEA_TRANSPORT_API void print_Low_Level_Info(const tDevice* M_NONNULL device);
 
 #if defined(__cplusplus)
