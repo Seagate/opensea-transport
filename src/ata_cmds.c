@@ -1043,12 +1043,11 @@ OPENSEA_TRANSPORT_API eReturnValues ata_Download_Microcode(const tDevice* M_NONN
 {
     eReturnValues         ret = UNKNOWN;
     ataPassthroughCommand ataCommandOptions;
-    if (subCommand == ATA_DL_MICROCODE_ACTIVATE)
+    if (blockCount == 0) // non-data shall be used if count and lba low are both 0 (ACS-2)
     {
         ataCommandOptions = create_ata_nondata_cmd(
             device, useDMA ? ATA_DOWNLOAD_MICROCODE_DMA : ATA_DOWNLOAD_MICROCODE_CMD, ATA_CMD_TYPE_TASKFILE, true);
         // Set need RTFRs because this can help us understand if the new microcode activated correctly - TJE
-        ataCommandOptions.tfr.ErrorFeature = C_CAST(uint8_t, subCommand);
     }
     else
     {
@@ -1062,19 +1061,19 @@ OPENSEA_TRANSPORT_API eReturnValues ata_Download_Microcode(const tDevice* M_NONN
             ataCommandOptions = create_ata_pio_out_cmd(device, ATA_DOWNLOAD_MICROCODE_CMD, ATA_CMD_TYPE_TASKFILE,
                                                        M_Byte0(blockCount), pData, dataLen);
         }
-        ataCommandOptions.tfr.ErrorFeature = C_CAST(uint8_t, subCommand);
-        ataCommandOptions.tfr.LbaLow       = M_Byte1(blockCount);
-        ataCommandOptions.tfr.LbaMid       = M_Byte0(bufferOffset);
-        ataCommandOptions.tfr.LbaHi        = M_Byte1(bufferOffset);
-        ataCommandOptions.fwdlFirstSegment = firstSegment;
-        ataCommandOptions.fwdlLastSegment  = lastSegment;
+    }
+    ataCommandOptions.tfr.ErrorFeature = C_CAST(uint8_t, subCommand);
+    ataCommandOptions.tfr.LbaLow       = M_Byte1(blockCount);
+    ataCommandOptions.tfr.LbaMid       = M_Byte0(bufferOffset);
+    ataCommandOptions.tfr.LbaHi        = M_Byte1(bufferOffset);
+    ataCommandOptions.fwdlFirstSegment = firstSegment;
+    ataCommandOptions.fwdlLastSegment  = lastSegment;
 
-        if (ataCommandOptions.tfr.LbaLow > 0)
-        {
-            // change length location to TPSIU so the SATL knows how to calculate the transfer length correctly since it
-            // is no longer just the sector count field.
-            ataCommandOptions.ataCommandLengthLocation = ATA_PT_LEN_TPSIU;
-        }
+    if (ataCommandOptions.tfr.LbaLow > 0)
+    {
+        // change length location to TPSIU so the SATL knows how to calculate the transfer length correctly since it
+        // is no longer just the sector count field.
+        ataCommandOptions.ataCommandLengthLocation = ATA_PT_LEN_TPSIU;
     }
 
     ataCommandOptions.timeout = timeoutSeconds;
