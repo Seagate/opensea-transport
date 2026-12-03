@@ -3496,7 +3496,7 @@ bool is_Firmware_Download_Command_Compatible_With_Win_API(const ScsiIoCtx* M_NON
             }
             else
             {
-                if (transferLengthBytes < scsiIoCtx->device->os_info.fwdlIOsupport.maxXferSize &&
+                if (transferLengthBytes <= scsiIoCtx->device->os_info.fwdlIOsupport.maxXferSize &&
                     (transferLengthBytes % scsiIoCtx->device->os_info.fwdlIOsupport.payloadAlignment == 0))
                 {
 #    if defined(_DEBUG_FWDL_API_COMPATABILITY)
@@ -3537,7 +3537,7 @@ bool is_Firmware_Download_Command_Compatible_With_Win_API(const ScsiIoCtx* M_NON
                        (C_CAST(uint32_t, transferSizeSectors* LEGACY_DRIVE_SEC_SIZE) %
                         scsiIoCtx->device->os_info.fwdlIOsupport.payloadAlignment));
 #    endif
-                if (C_CAST(uint32_t, transferSizeSectors* LEGACY_DRIVE_SEC_SIZE) <
+                if (C_CAST(uint32_t, transferSizeSectors* LEGACY_DRIVE_SEC_SIZE) <=
                         scsiIoCtx->device->os_info.fwdlIOsupport.maxXferSize &&
                     (C_CAST(uint32_t, transferSizeSectors* LEGACY_DRIVE_SEC_SIZE) %
                          scsiIoCtx->device->os_info.fwdlIOsupport.payloadAlignment ==
@@ -3574,7 +3574,7 @@ bool is_Firmware_Download_Command_Compatible_With_Win_API(const ScsiIoCtx* M_NON
             switch (wbMode)
             {
             case SCSI_WB_DL_MICROCODE_OFFSETS_SAVE_DEFER:
-                if (transferLength < scsiIoCtx->device->os_info.fwdlIOsupport.maxXferSize &&
+                if (transferLength <= scsiIoCtx->device->os_info.fwdlIOsupport.maxXferSize &&
                     (transferLength % scsiIoCtx->device->os_info.fwdlIOsupport.payloadAlignment == 0))
                 {
 #    if defined(_DEBUG_FWDL_API_COMPATABILITY)
