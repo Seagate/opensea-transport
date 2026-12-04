@@ -911,8 +911,10 @@ extern "C"
         ATA_PASSTHROUGH_SUNPLUS,
         ATA_PASSTHROUGH_PSP, // Some PSP drives use this passthrough and others use SAT...it's not clear if this was
                              // ever even used. If testing for it, test it last.
+        ATA_PASSTHROUGH_IO_DATA  = 10,
+        ATA_PASSTHROUGH_LOGITEC  = 11,
         ATA_PASSTHROUGH_END_LEGACY_USB =
-            ATA_PASSTHROUGH_PSP, // This is set because all legacy USB passthrough's should proceed other
+            ATA_PASSTHROUGH_LOGITEC, // This is set because all legacy USB passthrough's should proceed other
                                  // driver/controller passthroughs on non-USB interfaces.
         ATA_PASSTHROUGH_BEGIN_NON_USB =
             30, // set so if we need to find a passthrough that may be available for drivers or non-USB controllers,
@@ -932,6 +934,10 @@ extern "C"
                                               // can properly find full capabilities before basic capabilities.
         NVME_PASSTHROUGH_REALTEK       = 103,
         NVME_PASSTHROUGH_REALTEK_BASIC = 104,
+        NVME_PASSTHROUGH_REALTEK_9220DP = 105, // *** UNIMPLEMENTED *** (profile-table stub, 2026; 0x0BDA dual-port
+                                               // NVMe+SAT controller with port mode switch; CDI CDB reference in
+                                               // inventory §4.C.1). NVMe-side path pending; SAT side already covered
+                                               // by the ATA_PASSTHROUGH_SAT + Realtek quirk flags today.
         // Add other vendor unique SCSI to NVMe passthrough here
         NVME_PASSTHROUGH_UNKNOWN,
         // No passthrough
@@ -1080,6 +1086,95 @@ extern "C"
         ATA_NON_DATA_TEST_ALLOW_ALL = 0xFF // Setting a max here.
     } eNonDataTest;
 
+    // DMA protocol selection for ATA passthrough (replaces the alwaysUseDMAInsteadOfUDMA bool).
+    // AUTO = 0 keeps the current default path: assume MWDMA/UDMA from identify and let the
+    // existing fallback logic work. Fixed values refine that behavior for known adapters.
+    typedef enum eATA_DMA_Selection
+    {
+        ATA_DMA_SEL_AUTO     = 0, // not tested/inferred yet so use the normal discovery path
+        ATA_DMA_SEL_USE_DMA,      // force DMA (MWDMA/SWDMA) mode; the translator does not like UDMA
+        ATA_DMA_SEL_USE_UDMA,     // UDMA only; the current default behavior made explicit
+        ATA_DMA_SEL_USE_EITHER,   // either protocol acceptable (try UDMA, DMA fallback is fine)
+        ATA_DMA_SEL_NO_DMA        // no DMA passthrough of any kind; PIO only (pairs with the dmaNotSupported / NDMA hack)
+    } eATA_DMA_Selection;
+
+    // Sync cache command mode (replaces the syncCacheCmdSize int8_t: 0=unset, <0=not supported, 10, 16).
+    typedef enum eSCSI_Sync_Cache_Mode
+    {
+        SYNC_CACHE_AUTO  = 0, // use the normal path: determine from the current command capability checks
+        SYNC_CACHE_10B,      // use the 10B SYNCHRONIZE CACHE command only
+        SYNC_CACHE_16B,      // use the 16B SYNCHRONIZE CACHE command only
+        SYNC_CACHE_NONE      // not supported; do not issue SYNCHRONIZE CACHE at all
+    } eSCSI_Sync_Cache_Mode;
+
+    // Legacy passthrough retry selection. RETRY_NONE = 0 is the library default (no retry).
+    // When a profile sets one of the legacy values, the initial identify retry ladder re-issues
+    // identify with that legacy USB passthrough if the SAT identify failed with an
+    // invalid-operation-code sense; any further legacy types can be added to this enum.
+    typedef enum eRetryPTType
+    {
+        RETRY_NONE  = 0, // do not retry with a different passthrough type at all
+        RETRY_JMICRON,   // retry with the ATA_PASSTHROUGH_JMICRON legacy CDB
+        RETRY_IODATA,    // retry with the ATA_PASSTHROUGH_IO_DATA legacy CDB
+        RETRY_NEC        // retry with the ATA_PASSTHROUGH_NEC legacy CDB
+                         // further legacy types can be added here as needed
+    } eRetryPTType;
+
+    // Report LUNS mode. AUTO = 0 keeps the current condition exactly (allowed only for
+    // direct-attached SCSI > SCSI2; force-skipped on USB/1394). WORKS issues the command even
+    // on USB/1394 when the adapter is known to tolerate it; BROKEN skips it everywhere.
+    typedef enum eSCSI_Report_Luns_Mode
+    {
+        REPORT_LUNS_AUTO   = 0, // keep the current condition and skip behavior
+        REPORT_LUNS_BROKEN,     // do not issue REPORT LUNS at all, even on direct-attach SCSI
+        REPORT_LUNS_WORKS       // issue it even through USB/1394 bridges
+    } eSCSI_Report_Luns_Mode;
+
+    // READ CAPACITY command-size mode for known-broken/16B-required adapters. Stamped from the adapter
+    // profile table for the kernel US_FL_NEEDS_CAP16 class (e.g. 0x174C:55AA AS2105 - inferred from the
+    // kernel workaround, PH_DATA_UNVERIFIED until retest). AUTO = 0 keeps the current path.
+    typedef enum eSCSI_Read_Capacity_Mode
+    {
+        READ_CAPACITY_AUTO           = 0, // use whatever the current command-capability checks select
+        READ_CAPACITY_TEN_B_ONLY,         // only the 10-byte READ CAPACITY is trustworthy
+        READ_CAPACITY_SIXTEEN_B_ONLY      // only the 16-byte READ CAPACITY (10B response is bogus)
+    } eSCSI_Read_Capacity_Mode;
+
+    // FUA (Force Unit Access) handling mode. Stamped from the adapter profile table for the kernel
+    // US_FL_BROKEN_FUA class (e.g. JMicron JMS56x 0x152D:0567/2329 - inferred from the kernel workaround,
+    // PH_DATA_UNVERIFIED until retest). AUTO = 0 keeps the current path.
+    typedef enum eSCSI_FUA_Mode
+    {
+        FUA_MODE_AUTO                 = 0, // issue FUA-bearing commands on the normal path
+        FUA_MODE_NOT_SUPPORTED,           // the bridge drops/ignores FUA: issue without the bit
+        FUA_MODE_BROKEN_EMULATE_FLUSH    // FUA corrupts the transfer: strip the bit and issue an explicit
+                                         // SYNCHRONIZE CACHE afterwards when a flush is actually wanted
+    } eSCSI_FUA_Mode;
+
+    // Where the task-file registers (RTFRs) appear in fixed-format sense data, based on the SAT
+    // revision/implementation. TEST_WITH_NOP = 0 keeps the current behavior: run the NOP
+    // discovery sequence on open. The fixed values let known devices/hardware skip that test
+    // sequence on open. Orthogonal to eSATFixedFormatSenseHack (which holds the discovered
+    // RESULT of the test).
+    // Scope of the mismatch in the real world: it only has consequences for ATA drives under ~2TB
+    // (28-bit LBA) behind a SATL (USB bridges, SAS adapters, etc.) - on 48-bit LBA drives the
+    // 28-bit LBA task-file registers the workaround paths depend on go unused (all zeros), so the
+    // difference between the layouts is behaviorally moot. Known SATL families:
+    //   SAT-3 compliant (SAT-3 layout): none stampable from current data. HPE/PMC-Sierra SATLs
+    //   LOOK compliant on 48-bit LBA drives (10TB STM: 6/6 NOP match, nopResults.txt) but byte-swap
+    //   the LBA task-file registers on 28-bit LBA drives (1TB STM), so they stay probe-driven.
+    //   SAT-2/era layout: all SATL adapters in the USB profile table (stamped FF_FMT_SAT2_FIXED_FORMAT
+    //   at the set_USB_Passthrough_Hacks_By_PID_and_VID choke point) and LSI/Avago/Broadcom HBAs
+    //   (stamped in set_SAT_Flags_From_ATA_Info from the reported SAT vendor).
+    //   Probe-required: linux/libata (kernel-version-dependent unaligned-write behavior) and PMCS
+    //   (drive-dependent, above).
+    typedef enum eSAT_Fixed_Sense_Format
+    {
+        FF_FMT_TEST_WITH_NOP         = 0, // run the NOP RTFR-location test on open (current behavior)
+        FF_FMT_SAT2_FIXED_FORMAT,        // SAT-2/era fixed-format layout (e.g. libata/ACS style)
+        FF_FMT_SAT3_LATER_FIXED_FORMAT  // SAT-3 and later standard fixed-format layout
+    } eSAT_Fixed_Sense_Format;
+
 // This is for test unit ready after failures to keep up performance on devices that slow down a LOT durring error
 // processing (USB mostly)
 #define TURF_LIMIT        10
@@ -1089,14 +1184,40 @@ extern "C"
 #define MAX_MP10_ATTEMPTS 8
     // The passthroughHacks structure is to hold information to help with passthrough on OSs, USB adapters, SCSI
     // adapters, etc. Most of this is related to USB adapters though.
+    // Provenance for how a passthrough hack was determined. Flag enumeration (each value a unique flag) so the
+    // sources that set the tDevice passThroughHacks accumulate, OR'd into the hackSources bit-flag word (see the
+    // s_passthroughHacks structure below); the tDevice zero-init at discovery clears the word, so a stamp latches
+    // for the session. Identity-class sources (known from identity) and discovery-class sources (OS discovery,
+    // probes, runtime state) are checked with the PH_REPORTED_ID_MASK / PH_OS_DISCOVERY_MASK predicates below so
+    // the transfer-size and probe-suppression guards can tell "known from identity" from "guessed.".
+    typedef enum M_FLAG_ENUM ePassthroughHackSource
+    {
+        PH_NONE               = 0u,     // no flag: the cleared state after the tDevice zero-init; the identity value for comparisons against hackSources
+        PH_BY_ADAPTER_ID      = 1u << 0, // host adapter identity: (vid,pid / ssvid:ssdid) table lookup (USB, PCIe, FireWire) -- high-confidence, vendor-assigned
+        PH_BY_DEVICE_REPORTED = 1u << 1, // device self-report: SCSI inquiry strings, SAT VPD data, ATA identify
+        PH_BY_OS_DISCOVERY    = 1u << 2, // known from OS-level or RAID-library discovery paths
+        PH_BY_PROBE           = 1u << 3, // learned by trial-and-error commands issued to the device (probe confirmed)
+        PH_BY_HEURISTIC       = 1u << 4, // inferred from observed device behavior (signature/fallback discovery)
+        PH_RUNTIME_STATE      = 1u << 5, // transient session bookkeeping (counters, one-shot state)
+        // Data-quality marker (not a source class): OR'd in with PH_BY_ADAPTER_ID when an adapter-profile row's
+        // values are inferred (doc/kernel/tools) rather than field-tested. Deliberately excluded from both
+        // provenance masks above so transfer-size/probe-suppression guards are not affected. Cleared for a
+        // field at retest when a probe re-stamps it with PH_BY_PROBE.
+        PH_DATA_UNVERIFIED    = 1u << 6,
+        // Not an identity source. Used only by the USB lookup-miss safety net (adapter_Apply_USB_Defaults):
+        // the interface class is known (USB) but the adapter's identity is not, so these defaults must not
+        // trip the identity-class provenance gate (inquiry-based identification, probe suppression,
+        // transfer-size start). Deliberately excluded from both provenance masks below.
+        PH_BY_ADAPTER_DEFAULT = 1u << 7
+    } ePassthroughHackSource;
+
     typedef struct s_passthroughHacks
     {
         // generic information up top.
-        bool hacksSetByReportedID; // This is true if the code was able to read and set hacks based on reported vendor
-                                   // and product IDs from lower levels. If this is NOT set, then the information below
-                                   // is set either by trial and error or by known product identification matches.
-        bool someHacksSetByOSDiscovery; // Will be set if any of the below are set by default by the OS level code. This
-                                        // may happen in Windows for ATA/SCSI passthrough to ATA devices
+        // Provenance: which source set any of the passthrough hacks below. Latching OR-accumulation of
+        // ePassthroughHackSource flags, cleared only by the tDevice zero-init at discovery. Checked with the
+        // PH_REPORTED_ID_MASK / PH_OS_DISCOVERY_MASK predicates further below.
+        ePassthroughHackSource hackSources;
         ePassthroughType passthroughType; // This should be left alone unless you know for a fact which passthrough to
                                           // use. SAT is the default and should be used unless you know you need a
                                           // legacy (pre-SAT) passthrough type.
@@ -1191,7 +1312,12 @@ extern "C"
             int8_t   readBufferCmdSize;     // 0 = not set, <0 = not supported, 10 = 10B, 16 = 16B
             bool noSATVPDPage; // when this is set, the SAT VPD is not available and should not be read, skipping ahead
                                // to instead directly trying a passthrough command
-            int8_t syncCacheCmdSize;      // 0 = not set, <0 = not supported, 10 = 10B version, 16 = 16B version
+            eSCSI_Sync_Cache_Mode syncCacheMode; // AUTO = normal path, 10B/16B fixed, or NONE (never issue SYNC CACHE)
+            eSCSI_Report_Luns_Mode reportLunsMode; // how to deal with REPORT LUNS (AUTO = current USB/1394-skip behavior)
+            eSCSI_Read_Capacity_Mode readCapacityMode; // command-size quirk for READ CAPACITY (AUTO = normal path)
+            eSCSI_FUA_Mode fuaMode;                    // FUA handling quirk (AUTO = normal path)
+            bool readCapacityOffByOne;   // READ CAPACITY LBA count is off by one; compensate (reserved; FreeBSD UQ class)
+            bool rbcCapacityPadTo12;     // RBC capacity values must be padded to 12 bytes (reserved; FreeBSD UQ class)
             int8_t writeAndVerifyCmdSize; // 0 = not set, <0 = not supported, 10 = 10B version, 12 = 12B version, 16 =
                                           // 16B version
             int8_t writeBufferCmdSize;    // 0 = not set, <0 = not supported, 10 = 10B, 16 = 16B
@@ -1210,7 +1336,7 @@ extern "C"
             RSIE - returnResponseIgnoreExtendBit
             TSPIU - alwaysUseTPSIUForSATPassthrough
             CHK - alwaysCheckConditionAvailable
-            FDMA - alwaysUseDMAInsteadOfUDMA
+            FDMA - dmaModeSelection (ATA_DMA_SEL_USE_DMA forces DMA; other values keep the default path)
             NDMA - dmaNotSupported
             PARTRTFR - partialRTFRs
             NORTFR - noRTFRsPossible
@@ -1244,8 +1370,9 @@ extern "C"
             bool alwaysUseTPSIUForSATPassthrough; // some USBs do this better than others.
             bool alwaysCheckConditionAvailable;   // Not supported by all SAT translators. Don't set unless you know for
                                                   // sure!!!
-            bool alwaysUseDMAInsteadOfUDMA; // send commands with DMA mode instead of UDMA since the device doesn't
-                                            // support UDMA passthrough modes.
+            eATA_DMA_Selection dmaModeSelection; // Which DMA protocol to use for ATA passthrough. AUTO (default) keeps
+                                                  // the discovery path as is; USE_DMA force-selects DMA mode instead of
+                                                  // UDMA because the translator doesn't support UDMA passthrough modes.
             bool dmaNotSupported;           // DMA passthrough is not available of any kind.
             bool partialRTFRs; // This means only 28bit RTFRs will be able to be retrived by the device. This hack is
                                // more helpful for code trying different commands to filter capabilities than for trying
@@ -1274,8 +1401,12 @@ extern "C"
                                   // ATA path RTL9210 heuristic). Separate from possilbyEmulatedNVMe because branded
                                   // adapters (e.g. Seagate) also set that flag and still need SAT.
             bool smartEnabled;    // Override check of ATA word 85, bit0 since some USB adapters don't set this.
-            bool retryWithJMicronPT; // Needed for some JMicron adapters. Newer may support SAT, older support their
-                                     // lagacy passthrough, so this is to retry on these devices.
+            eRetryPTType retryPassthroughType; // legacy-USB retry: if SAT identify fails with an
+                                                // invalid-operation-code sense, re-issue identify
+                                                // with the selected legacy passthrough instead of
+                                                // exiting (RETRY_NONE = never retry). Needed for
+                                                // some JMicron and IO Data adapters: newer ones may
+                                                // support SAT, older only their legacy CDB.
             bool jmPTDevSet; // for JMicron's passthrough we need to set dev 0 or 1. This gets turned to true once set
             bool nonDataCountBroken;  // Implemented due to Broadcom HBA firmware bug. When issuing a non-data command
                                       // with non-zero count, it zeroes it to the drive. So this creates unexpected
@@ -1286,8 +1417,22 @@ extern "C"
                                       // above hacks are set. 1 is to allow overriding and accept that things may not
                                       // work quite as expected on this device/adapter for any pass-through non-data
                                       // command. when above hacks are set or everything is working properly
+            bool nonDataTestFromAdapterID; // nonDataTest was stamped from adapter-profile prior knowledge at open
+                                           // (the fixed-sense-format skip path) instead of the six-NOP discovery
+                                           // probe; per-command SAT messages may stay quiet for it
+                                      // and only allow zero values through when things work as we expect them to when
+                                      // above hacks are set. 1 is to allow overriding and accept that things may not
+                                      // work quite as expected on this device/adapter for any pass-through non-data
+                                      // command. when above hacks are set or everything is working properly
             eSATFixedFormatSenseHack fixedSenseHack; // Various methods to handle fixed format sense data responses from
                                                      // SATLs which may or may not implement the standard correctly.
+            eSAT_Fixed_Sense_Format fixedSenseFormat; // Prior knowledge of the RTFR location in fixed-format sense data.
+                                                      // TEST_WITH_NOP (default) runs the NOP test on open; the fixed values
+                                                      // skip it for known devices/hardware.
+            bool identAndSmartOnly;     // IDSM: IDENTIFY + SMART-class commands are all this adapter reliably
+                                        // forwards; keep every other passthrough in its probe-driven state
+            uint8_t satPortProtocolOverride; // per-port SAT 12B CDB[1] PROTOCOL override (e.g. ASM1352R: port0 0Dh /
+                                             // port1 0Eh). 0 = no override; PT stays SAT.
         } ataPTHacks;
         // NVMe Hacks
         struct
@@ -1700,7 +1845,7 @@ typedef errno_t lasterror_t; // errno in POSIX OSs
      * @author 521852 (8/27/2018)
      */
     int                 fd2;
-    struct nvme_handle* nvmeFd2;
+    struct nvme_handle* M_NULLABLE nvmeFd2;
 #    else
     bool             fd2Opened; // Ex: fd = sg/bsg handle opened, fd2 = sd handle opened.
     int              fd2;       // second handle. Ex: fd = sg/bsg handle opened, fd2 = sd handle opened.
@@ -1945,6 +2090,1546 @@ typedef errno_t lasterror_t; // errno in POSIX OSs
         FILE* M_NULLABLE verboseOutputStream; // can be a real file, stdout, stderr, a pipe, etc.
     } tDevice;
 
+
+
+    // Provenance check masks over the hackSources word (ePassthroughHackSource flags). Deliberately cast-free:
+    // the plain flag OR stays int-typed in non-Clang toolchains (flag enums otherwise need a cast), so C and C++
+    // consumers can use these masks without any cast at the usage sites.
+    #define PH_REPORTED_ID_MASK (PH_BY_ADAPTER_ID | PH_BY_DEVICE_REPORTED | PH_BY_HEURISTIC)
+    #define PH_OS_DISCOVERY_MASK (PH_BY_OS_DISCOVERY | PH_BY_PROBE | PH_RUNTIME_STATE)
+    // PH_DATA_UNVERIFIED (data-quality marker) and PH_BY_ADAPTER_DEFAULT (USB lookup-miss safety net -
+    // identity unknown) sit in neither mask on purpose: a safety-net stamp is not identity knowledge.
+
+    M_PARAM_RO(1)
+    static M_INLINE bool has_Reported_ID_Provenance(const tDevice* M_NONNULL device)
+    {
+        return (device->drive_info.passThroughHacks.hackSources & PH_REPORTED_ID_MASK) != PH_NONE;
+    }
+
+    M_PARAM_RO(1)
+    static M_INLINE bool has_OS_Discovery_Provenance(const tDevice* M_NONNULL device)
+    {
+        return (device->drive_info.passThroughHacks.hackSources & PH_OS_DISCOVERY_MASK) != PH_NONE;
+    }
+
+    M_PARAM_RO(1)
+    static M_INLINE bool has_Unverified_Provenance(const tDevice* M_NONNULL device)
+    {
+        return (device->drive_info.passThroughHacks.hackSources & PH_DATA_UNVERIFIED) != PH_NONE;
+    }
+
+    M_PARAM_RO(1)
+    static M_INLINE bool has_Any_Provenance(const tDevice* M_NONNULL device)
+    {
+        return device->drive_info.passThroughHacks.hackSources != PH_NONE;
+    }
+
+    // The getters and setters for passthrough hacks, exported through the transport API (no M_INLINE).
+    // The TDEV_ACCESSOR_* macros below emit prototypes only; the call site supplies the terminating ';'.
+    // Matching definitions live in src/tdevice_accessors.c, which re-#defines these same macro names as
+    // full definitions taking (name, expr) so one signature pattern covers both sides and only the field
+    // expression comes from the definition side. Setters assign the field AND OR the source flag into the
+    // passThroughHacks.hackSources provenance word (latching: bits accumulate for the session, cleared only
+    // by the tDevice zero-init at discovery); the PH_*_MASK predicates above test it.
+    //
+    // The source provenance parameter is specific to the passthrough-hacks layer: it is the only
+    // tDevice section that records which source set each hack. The future layered per-substructure
+    // TDEV_ accessors take plain (device, val) setter and (device) getter signatures with no provenance parameter.
+
+    #define TDEV_ACCESSOR_BOOL_SETTER(name)                                                                     \
+        M_PARAM_RW(1)                                                                                      \
+        OPENSEA_TRANSPORT_API void name(tDevice* M_NONNULL device, const bool val, const ePassthroughHackSource source)
+    #define TDEV_ACCESSOR_BOOL_GETTER(name)                                                                     \
+        M_PARAM_RO(1)                                                                                      \
+        OPENSEA_TRANSPORT_API M_PURE_FUNC bool name(const tDevice* M_NONNULL device)
+    #define TDEV_ACCESSOR_U32_SETTER(name)                                                                     \
+        M_PARAM_RW(1)                                                                                      \
+        OPENSEA_TRANSPORT_API void name(tDevice* M_NONNULL device, const uint32_t val, const ePassthroughHackSource source)
+    #define TDEV_ACCESSOR_U32_GETTER(name)                                                                     \
+        M_PARAM_RO(1)                                                                                      \
+        OPENSEA_TRANSPORT_API M_PURE_FUNC uint32_t name(const tDevice* M_NONNULL device)
+    #define TDEV_ACCESSOR_I8_SETTER(name)                                                                     \
+        M_PARAM_RW(1)                                                                                      \
+        OPENSEA_TRANSPORT_API void name(tDevice* M_NONNULL device, const int8_t val, const ePassthroughHackSource source)
+    #define TDEV_ACCESSOR_I8_GETTER(name)                                                                     \
+        M_PARAM_RO(1)                                                                                      \
+        OPENSEA_TRANSPORT_API M_PURE_FUNC int8_t name(const tDevice* M_NONNULL device)
+    #define TDEV_ACCESSOR_U8_SETTER(name)                                                                     \
+        M_PARAM_RW(1)                                                                                      \
+        OPENSEA_TRANSPORT_API void name(tDevice* M_NONNULL device, const uint8_t val, const ePassthroughHackSource source)
+    #define TDEV_ACCESSOR_U8_GETTER(name)                                                                     \
+        M_PARAM_RO(1)                                                                                      \
+        OPENSEA_TRANSPORT_API M_PURE_FUNC uint8_t name(const tDevice* M_NONNULL device)
+    #define TDEV_ACCESSOR_ENUM_SETTER(name, typ)                                                                     \
+        M_PARAM_RW(1)                                                                                      \
+        OPENSEA_TRANSPORT_API void name(tDevice* M_NONNULL device, const typ val, const ePassthroughHackSource source)
+    #define TDEV_ACCESSOR_ENUM_GETTER(name, typ)                                                                     \
+        M_PARAM_RO(1)                                                                                      \
+        OPENSEA_TRANSPORT_API M_PURE_FUNC typ name(const tDevice* M_NONNULL device)
+
+
+    //! \fn void set_Hack_Generic_Passthrough_Type(tDevice* M_NONNULL device, const ePassthroughType val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.passthroughType field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_ENUM_SETTER(set_Hack_Generic_Passthrough_Type, ePassthroughType);
+
+    //! \fn ePassthroughType get_Hack_Generic_Passthrough_Type(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.passthroughType field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_ENUM_GETTER(get_Hack_Generic_Passthrough_Type, ePassthroughType);
+
+    //! \fn void set_Hack_Generic_Test_Unit_Ready_After_Failure(tDevice* M_NONNULL device, const bool val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.testUnitReadyAfterAnyCommandFailure field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_BOOL_SETTER(set_Hack_Generic_Test_Unit_Ready_After_Failure);
+
+    //! \fn bool get_Hack_Generic_Test_Unit_Ready_After_Failure(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.testUnitReadyAfterAnyCommandFailure field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_BOOL_GETTER(get_Hack_Generic_Test_Unit_Ready_After_Failure);
+
+    //! \fn void set_Hack_Generic_TURF_Value(tDevice* M_NONNULL device, const uint8_t val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.turfValue field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_U8_SETTER(set_Hack_Generic_TURF_Value);
+
+    //! \fn uint8_t get_Hack_Generic_TURF_Value(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.turfValue field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_U8_GETTER(get_Hack_Generic_TURF_Value);
+
+    //! \fn void set_Hack_SCSI_Max_Xfer_Length(tDevice* M_NONNULL device, const uint32_t val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.scsiHacks.maxTransferLength field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_U32_SETTER(set_Hack_SCSI_Max_Xfer_Length);
+
+    //! \fn uint32_t get_Hack_SCSI_Max_Xfer_Length(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.scsiHacks.maxTransferLength field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_U32_GETTER(get_Hack_SCSI_Max_Xfer_Length);
+
+    //! \fn void set_Hack_SCSI_Unit_SN_Available(tDevice* M_NONNULL device, const bool val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.scsiHacks.unitSNAvailable field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_BOOL_SETTER(set_Hack_SCSI_Unit_SN_Available);
+
+    //! \fn bool get_Hack_SCSI_Unit_SN_Available(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.scsiHacks.unitSNAvailable field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_BOOL_GETTER(get_Hack_SCSI_Unit_SN_Available);
+
+    //! \fn void set_Hack_SCSI_RW_Available(tDevice* M_NONNULL device, const bool val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.scsiHacks.readWrite.available field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_BOOL_SETTER(set_Hack_SCSI_RW_Available);
+
+    //! \fn bool get_Hack_SCSI_RW_Available(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.scsiHacks.readWrite.available field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_BOOL_GETTER(get_Hack_SCSI_RW_Available);
+
+    //! \fn void set_Hack_SCSI_RW6(tDevice* M_NONNULL device, const bool val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.scsiHacks.readWrite.rw6 field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_BOOL_SETTER(set_Hack_SCSI_RW6);
+
+    //! \fn bool get_Hack_SCSI_RW6(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.scsiHacks.readWrite.rw6 field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_BOOL_GETTER(get_Hack_SCSI_RW6);
+
+    //! \fn void set_Hack_SCSI_RW10(tDevice* M_NONNULL device, const bool val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.scsiHacks.readWrite.rw10 field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_BOOL_SETTER(set_Hack_SCSI_RW10);
+
+    //! \fn bool get_Hack_SCSI_RW10(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.scsiHacks.readWrite.rw10 field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_BOOL_GETTER(get_Hack_SCSI_RW10);
+
+    //! \fn void set_Hack_SCSI_RW12(tDevice* M_NONNULL device, const bool val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.scsiHacks.readWrite.rw12 field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_BOOL_SETTER(set_Hack_SCSI_RW12);
+
+    //! \fn bool get_Hack_SCSI_RW12(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.scsiHacks.readWrite.rw12 field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_BOOL_GETTER(get_Hack_SCSI_RW12);
+
+    //! \fn void set_Hack_SCSI_RW16(tDevice* M_NONNULL device, const bool val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.scsiHacks.readWrite.rw16 field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_BOOL_SETTER(set_Hack_SCSI_RW16);
+
+    //! \fn bool get_Hack_SCSI_RW16(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.scsiHacks.readWrite.rw16 field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_BOOL_GETTER(get_Hack_SCSI_RW16);
+
+    //! \fn void set_Hack_SCSI_No_VPD_Pages(tDevice* M_NONNULL device, const bool val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.scsiHacks.noVPDPages field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_BOOL_SETTER(set_Hack_SCSI_No_VPD_Pages);
+
+    //! \fn bool get_Hack_SCSI_No_VPD_Pages(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.scsiHacks.noVPDPages field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_BOOL_GETTER(get_Hack_SCSI_No_VPD_Pages);
+
+    //! \fn void set_Hack_SCSI_No_Mode_Pages(tDevice* M_NONNULL device, const bool val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.scsiHacks.noModePages field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_BOOL_SETTER(set_Hack_SCSI_No_Mode_Pages);
+
+    //! \fn bool get_Hack_SCSI_No_Mode_Pages(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.scsiHacks.noModePages field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_BOOL_GETTER(get_Hack_SCSI_No_Mode_Pages);
+
+    //! \fn void set_Hack_SCSI_No_Log_Pages(tDevice* M_NONNULL device, const bool val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.scsiHacks.noLogPages field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_BOOL_SETTER(set_Hack_SCSI_No_Log_Pages);
+
+    //! \fn bool get_Hack_SCSI_No_Log_Pages(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.scsiHacks.noLogPages field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_BOOL_GETTER(get_Hack_SCSI_No_Log_Pages);
+
+    //! \fn void set_Hack_SCSI_No_Log_Sub_Pages(tDevice* M_NONNULL device, const bool val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.scsiHacks.noLogSubPages field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_BOOL_SETTER(set_Hack_SCSI_No_Log_Sub_Pages);
+
+    //! \fn bool get_Hack_SCSI_No_Log_Sub_Pages(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.scsiHacks.noLogSubPages field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_BOOL_GETTER(get_Hack_SCSI_No_Log_Sub_Pages);
+
+    //! \fn void set_Hack_SCSI_Mode6_Bytes(tDevice* M_NONNULL device, const bool val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.scsiHacks.mode6bytes field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_BOOL_SETTER(set_Hack_SCSI_Mode6_Bytes);
+
+    //! \fn bool get_Hack_SCSI_Mode6_Bytes(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.scsiHacks.mode6bytes field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_BOOL_GETTER(get_Hack_SCSI_Mode6_Bytes);
+
+    //! \fn void set_Hack_SCSI_No_Mode_Sub_Pages(tDevice* M_NONNULL device, const bool val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.scsiHacks.noModeSubPages field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_BOOL_SETTER(set_Hack_SCSI_No_Mode_Sub_Pages);
+
+    //! \fn bool get_Hack_SCSI_No_Mode_Sub_Pages(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.scsiHacks.noModeSubPages field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_BOOL_GETTER(get_Hack_SCSI_No_Mode_Sub_Pages);
+
+    //! \fn void set_Hack_SCSI_No_Report_Supported_Ops(tDevice* M_NONNULL device, const bool val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.scsiHacks.noReportSupportedOperations field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_BOOL_SETTER(set_Hack_SCSI_No_Report_Supported_Ops);
+
+    //! \fn bool get_Hack_SCSI_No_Report_Supported_Ops(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.scsiHacks.noReportSupportedOperations field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_BOOL_GETTER(get_Hack_SCSI_No_Report_Supported_Ops);
+
+    //! \fn void set_Hack_SCSI_Report_Single_Op_Codes(tDevice* M_NONNULL device, const bool val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.scsiHacks.reportSingleOpCodes field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_BOOL_SETTER(set_Hack_SCSI_Report_Single_Op_Codes);
+
+    //! \fn bool get_Hack_SCSI_Report_Single_Op_Codes(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.scsiHacks.reportSingleOpCodes field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_BOOL_GETTER(get_Hack_SCSI_Report_Single_Op_Codes);
+
+    //! \fn void set_Hack_SCSI_Report_All_Op_Codes(tDevice* M_NONNULL device, const bool val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.scsiHacks.reportAllOpCodes field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_BOOL_SETTER(set_Hack_SCSI_Report_All_Op_Codes);
+
+    //! \fn bool get_Hack_SCSI_Report_All_Op_Codes(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.scsiHacks.reportAllOpCodes field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_BOOL_GETTER(get_Hack_SCSI_Report_All_Op_Codes);
+
+    //! \fn void set_Hack_SCSI_Security_Protocol_Supported(tDevice* M_NONNULL device, const bool val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.scsiHacks.securityProtocolSupported field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_BOOL_SETTER(set_Hack_SCSI_Security_Protocol_Supported);
+
+    //! \fn bool get_Hack_SCSI_Security_Protocol_Supported(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.scsiHacks.securityProtocolSupported field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_BOOL_GETTER(get_Hack_SCSI_Security_Protocol_Supported);
+
+    //! \fn void set_Hack_SCSI_Security_Protocol_Inc512(tDevice* M_NONNULL device, const bool val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.scsiHacks.securityProtocolWithInc512 field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_BOOL_SETTER(set_Hack_SCSI_Security_Protocol_Inc512);
+
+    //! \fn bool get_Hack_SCSI_Security_Protocol_Inc512(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.scsiHacks.securityProtocolWithInc512 field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_BOOL_GETTER(get_Hack_SCSI_Security_Protocol_Inc512);
+
+    //! \fn void set_Hack_SCSI_Pre_SCSI2_Inq_Data(tDevice* M_NONNULL device, const bool val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.scsiHacks.preSCSI2InqData field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_BOOL_SETTER(set_Hack_SCSI_Pre_SCSI2_Inq_Data);
+
+    //! \fn bool get_Hack_SCSI_Pre_SCSI2_Inq_Data(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.scsiHacks.preSCSI2InqData field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_BOOL_GETTER(get_Hack_SCSI_Pre_SCSI2_Inq_Data);
+
+    //! \fn void set_Hack_SCSI_INQ_ProductID_Offset(tDevice* M_NONNULL device, const uint8_t val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.scsiHacks.scsiInq.productIDOffset field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_U8_SETTER(set_Hack_SCSI_INQ_ProductID_Offset);
+
+    //! \fn uint8_t get_Hack_SCSI_INQ_ProductID_Offset(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.scsiHacks.scsiInq.productIDOffset field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_U8_GETTER(get_Hack_SCSI_INQ_ProductID_Offset);
+
+    //! \fn void set_Hack_SCSI_INQ_ProductID_Length(tDevice* M_NONNULL device, const uint8_t val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.scsiHacks.scsiInq.productIDLength field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_U8_SETTER(set_Hack_SCSI_INQ_ProductID_Length);
+
+    //! \fn uint8_t get_Hack_SCSI_INQ_ProductID_Length(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.scsiHacks.scsiInq.productIDLength field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_U8_GETTER(get_Hack_SCSI_INQ_ProductID_Length);
+
+    //! \fn void set_Hack_SCSI_INQ_ProductRev_Offset(tDevice* M_NONNULL device, const uint8_t val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.scsiHacks.scsiInq.productRevOffset field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_U8_SETTER(set_Hack_SCSI_INQ_ProductRev_Offset);
+
+    //! \fn uint8_t get_Hack_SCSI_INQ_ProductRev_Offset(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.scsiHacks.scsiInq.productRevOffset field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_U8_GETTER(get_Hack_SCSI_INQ_ProductRev_Offset);
+
+    //! \fn void set_Hack_SCSI_INQ_ProductRev_Length(tDevice* M_NONNULL device, const uint8_t val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.scsiHacks.scsiInq.productRevLength field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_U8_SETTER(set_Hack_SCSI_INQ_ProductRev_Length);
+
+    //! \fn uint8_t get_Hack_SCSI_INQ_ProductRev_Length(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.scsiHacks.scsiInq.productRevLength field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_U8_GETTER(get_Hack_SCSI_INQ_ProductRev_Length);
+
+    //! \fn void set_Hack_SCSI_INQ_VendorID_Offset(tDevice* M_NONNULL device, const uint8_t val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.scsiHacks.scsiInq.vendorIDOffset field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_U8_SETTER(set_Hack_SCSI_INQ_VendorID_Offset);
+
+    //! \fn uint8_t get_Hack_SCSI_INQ_VendorID_Offset(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.scsiHacks.scsiInq.vendorIDOffset field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_U8_GETTER(get_Hack_SCSI_INQ_VendorID_Offset);
+
+    //! \fn void set_Hack_SCSI_INQ_VendorID_Length(tDevice* M_NONNULL device, const uint8_t val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.scsiHacks.scsiInq.vendorIDLength field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_U8_SETTER(set_Hack_SCSI_INQ_VendorID_Length);
+
+    //! \fn uint8_t get_Hack_SCSI_INQ_VendorID_Length(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.scsiHacks.scsiInq.vendorIDLength field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_U8_GETTER(get_Hack_SCSI_INQ_VendorID_Length);
+
+    //! \fn void set_Hack_SCSI_INQ_SerialNumber_Offset(tDevice* M_NONNULL device, const uint8_t val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.scsiHacks.scsiInq.serialNumberOffset field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_U8_SETTER(set_Hack_SCSI_INQ_SerialNumber_Offset);
+
+    //! \fn uint8_t get_Hack_SCSI_INQ_SerialNumber_Offset(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.scsiHacks.scsiInq.serialNumberOffset field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_U8_GETTER(get_Hack_SCSI_INQ_SerialNumber_Offset);
+
+    //! \fn void set_Hack_SCSI_INQ_SerialNumber_Length(tDevice* M_NONNULL device, const uint8_t val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.scsiHacks.scsiInq.serialNumberLength field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_U8_SETTER(set_Hack_SCSI_INQ_SerialNumber_Length);
+
+    //! \fn uint8_t get_Hack_SCSI_INQ_SerialNumber_Length(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.scsiHacks.scsiInq.serialNumberLength field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_U8_GETTER(get_Hack_SCSI_INQ_SerialNumber_Length);
+
+    //! \fn void set_Hack_SCSI_WriteBuffer_No_Deferred_Download(tDevice* M_NONNULL device, const bool val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.scsiHacks.writeBufferNoDeferredDownload field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_BOOL_SETTER(set_Hack_SCSI_WriteBuffer_No_Deferred_Download);
+
+    //! \fn bool get_Hack_SCSI_WriteBuffer_No_Deferred_Download(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.scsiHacks.writeBufferNoDeferredDownload field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_BOOL_GETTER(get_Hack_SCSI_WriteBuffer_No_Deferred_Download);
+
+    //! \fn void set_Hack_SCSI_Mode6B_For_Subpage_Zero(tDevice* M_NONNULL device, const bool val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.scsiHacks.useMode6BForSubpageZero field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_BOOL_SETTER(set_Hack_SCSI_Mode6B_For_Subpage_Zero);
+
+    //! \fn bool get_Hack_SCSI_Mode6B_For_Subpage_Zero(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.scsiHacks.useMode6BForSubpageZero field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_BOOL_GETTER(get_Hack_SCSI_Mode6B_For_Subpage_Zero);
+
+    //! \fn void set_Hack_SCSI_Read_Buffer_Cmd_Size(tDevice* M_NONNULL device, const int8_t val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.scsiHacks.readBufferCmdSize field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_I8_SETTER(set_Hack_SCSI_Read_Buffer_Cmd_Size);
+
+    //! \fn int8_t get_Hack_SCSI_Read_Buffer_Cmd_Size(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.scsiHacks.readBufferCmdSize field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_I8_GETTER(get_Hack_SCSI_Read_Buffer_Cmd_Size);
+
+    //! \fn void set_Hack_SCSI_No_SAT_VPD_Page(tDevice* M_NONNULL device, const bool val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.scsiHacks.noSATVPDPage field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_BOOL_SETTER(set_Hack_SCSI_No_SAT_VPD_Page);
+
+    //! \fn bool get_Hack_SCSI_No_SAT_VPD_Page(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.scsiHacks.noSATVPDPage field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_BOOL_GETTER(get_Hack_SCSI_No_SAT_VPD_Page);
+
+    //! \fn void set_Hack_SCSI_Sync_Cache_Mode(tDevice* M_NONNULL device, const eSCSI_Sync_Cache_Mode val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.scsiHacks.syncCacheMode field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_ENUM_SETTER(set_Hack_SCSI_Sync_Cache_Mode, eSCSI_Sync_Cache_Mode);
+
+    //! \fn eSCSI_Sync_Cache_Mode get_Hack_SCSI_Sync_Cache_Mode(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.scsiHacks.syncCacheMode field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_ENUM_GETTER(get_Hack_SCSI_Sync_Cache_Mode, eSCSI_Sync_Cache_Mode);
+
+    //! \fn void set_Hack_SCSI_Read_Capacity_Mode(tDevice* M_NONNULL device, const eSCSI_Read_Capacity_Mode val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.scsiHacks.readCapacityMode field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_ENUM_SETTER(set_Hack_SCSI_Read_Capacity_Mode, eSCSI_Read_Capacity_Mode);
+
+    //! \fn eSCSI_Read_Capacity_Mode get_Hack_SCSI_Read_Capacity_Mode(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.scsiHacks.readCapacityMode field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_ENUM_GETTER(get_Hack_SCSI_Read_Capacity_Mode, eSCSI_Read_Capacity_Mode);
+
+    //! \fn void set_Hack_SCSI_FUA_Mode(tDevice* M_NONNULL device, const eSCSI_FUA_Mode val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.scsiHacks.fuaMode field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_ENUM_SETTER(set_Hack_SCSI_FUA_Mode, eSCSI_FUA_Mode);
+
+    //! \fn eSCSI_FUA_Mode get_Hack_SCSI_FUA_Mode(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.scsiHacks.fuaMode field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_ENUM_GETTER(get_Hack_SCSI_FUA_Mode, eSCSI_FUA_Mode);
+
+    //! \fn void set_Hack_SCSI_Read_Capacity_Off_By_One(tDevice* M_NONNULL device, const bool val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.scsiHacks.readCapacityOffByOne field; assigns both provenance flags from source.
+    TDEV_ACCESSOR_BOOL_SETTER(set_Hack_SCSI_Read_Capacity_Off_By_One);
+
+    //! \fn bool get_Hack_SCSI_Read_Capacity_Off_By_One(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.scsiHacks.readCapacityOffByOne field.
+    TDEV_ACCESSOR_BOOL_GETTER(get_Hack_SCSI_Read_Capacity_Off_By_One);
+
+    //! \fn void set_Hack_SCSI_RBC_Capacity_Pad_12(tDevice* M_NONNULL device, const bool val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.scsiHacks.rbcCapacityPad12 field; assigns both provenance flags from source.
+    TDEV_ACCESSOR_BOOL_SETTER(set_Hack_SCSI_RBC_Capacity_Pad_12);
+
+    //! \fn bool get_Hack_SCSI_RBC_Capacity_Pad_12(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.scsiHacks.rbcCapacityPad12 field.
+    TDEV_ACCESSOR_BOOL_GETTER(get_Hack_SCSI_RBC_Capacity_Pad_12);
+
+    //! \fn void set_Hack_SCSI_Report_Luns_Mode(tDevice* M_NONNULL device, const eSCSI_Report_Luns_Mode val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.scsiHacks.reportLunsMode field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_ENUM_SETTER(set_Hack_SCSI_Report_Luns_Mode, eSCSI_Report_Luns_Mode);
+
+    //! \fn eSCSI_Report_Luns_Mode get_Hack_SCSI_Report_Luns_Mode(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.scsiHacks.reportLunsMode field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_ENUM_GETTER(get_Hack_SCSI_Report_Luns_Mode, eSCSI_Report_Luns_Mode);
+
+    //! \fn void set_Hack_SCSI_Write_And_Verify_Cmd_Size(tDevice* M_NONNULL device, const int8_t val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.scsiHacks.writeAndVerifyCmdSize field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_I8_SETTER(set_Hack_SCSI_Write_And_Verify_Cmd_Size);
+
+    //! \fn int8_t get_Hack_SCSI_Write_And_Verify_Cmd_Size(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.scsiHacks.writeAndVerifyCmdSize field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_I8_GETTER(get_Hack_SCSI_Write_And_Verify_Cmd_Size);
+
+    //! \fn void set_Hack_SCSI_Write_Buffer_Cmd_Size(tDevice* M_NONNULL device, const int8_t val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.scsiHacks.writeBufferCmdSize field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_I8_SETTER(set_Hack_SCSI_Write_Buffer_Cmd_Size);
+
+    //! \fn int8_t get_Hack_SCSI_Write_Buffer_Cmd_Size(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.scsiHacks.writeBufferCmdSize field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_I8_GETTER(get_Hack_SCSI_Write_Buffer_Cmd_Size);
+
+    //! \fn void set_Hack_SCSI_Write_Same_Cmd_Size(tDevice* M_NONNULL device, const int8_t val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.scsiHacks.writeSameCmdSize field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_I8_SETTER(set_Hack_SCSI_Write_Same_Cmd_Size);
+
+    //! \fn int8_t get_Hack_SCSI_Write_Same_Cmd_Size(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.scsiHacks.writeSameCmdSize field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_I8_GETTER(get_Hack_SCSI_Write_Same_Cmd_Size);
+
+    //! \fn void set_Hack_SCSI_Write_Same_Data_Out_Required(tDevice* M_NONNULL device, const bool val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.scsiHacks.writeSameDataOutRequired field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_BOOL_SETTER(set_Hack_SCSI_Write_Same_Data_Out_Required);
+
+    //! \fn bool get_Hack_SCSI_Write_Same_Data_Out_Required(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.scsiHacks.writeSameDataOutRequired field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_BOOL_GETTER(get_Hack_SCSI_Write_Same_Data_Out_Required);
+
+    //! \fn void set_Hack_SCSI_No_Compare_Logical_Blocks(tDevice* M_NONNULL device, const bool val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.scsiHacks.noCompareLogicalBlocks field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_BOOL_SETTER(set_Hack_SCSI_No_Compare_Logical_Blocks);
+
+    //! \fn bool get_Hack_SCSI_No_Compare_Logical_Blocks(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.scsiHacks.noCompareLogicalBlocks field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_BOOL_GETTER(get_Hack_SCSI_No_Compare_Logical_Blocks);
+
+    //! \fn void set_Hack_SCSI_CmdDT_Checked(tDevice* M_NONNULL device, const bool val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.scsiHacks.cmdDTchecked field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_BOOL_SETTER(set_Hack_SCSI_CmdDT_Checked);
+
+    //! \fn bool get_Hack_SCSI_CmdDT_Checked(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.scsiHacks.cmdDTchecked field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_BOOL_GETTER(get_Hack_SCSI_CmdDT_Checked);
+
+    //! \fn void set_Hack_SCSI_CmdDT_Supported(tDevice* M_NONNULL device, const bool val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.scsiHacks.cmdDTSupported field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_BOOL_SETTER(set_Hack_SCSI_CmdDT_Supported);
+
+    //! \fn bool get_Hack_SCSI_CmdDT_Supported(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.scsiHacks.cmdDTSupported field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_BOOL_GETTER(get_Hack_SCSI_CmdDT_Supported);
+
+    // SCSI probe counters (passThroughHacks.scsiHacks): the increment/decrement wrappers
+    // clamp the value internally so the raw field can never overflow or underflow. The
+    // return value reports whether the counter actually changed (false at the clamp limit),
+    // which leaves room for future clamp-triggered hack decisions without an API change.
+    // The attempt counters are only ever read in >= MAX_*_ATTEMPTS comparisons, so clamping
+    // them at those values keeps every read site behaving exactly as before.
+
+    //! \fn bool increment_Hack_SCSI_MP6_SP0_Success(tDevice* M_NONNULL device)
+    //! \brief Increments the passThroughHacks.scsiHacks.mp6sp0Success counter, clamped at UINT8_MAX.
+    //! \param device pointer to the tDevice to update
+    //! \returns true if the counter was incremented, false when already at the clamp limit
+    M_PARAM_RW(1)
+    OPENSEA_TRANSPORT_API bool increment_Hack_SCSI_MP6_SP0_Success(tDevice* M_NONNULL device);
+
+    //! \fn bool decrement_Hack_SCSI_MP6_SP0_Success(tDevice* M_NONNULL device)
+    //! \brief Decrements the passThroughHacks.scsiHacks.mp6sp0Success counter, clamped at 0.
+    //! \param device pointer to the tDevice to update
+    //! \returns true if the counter was decremented, false when already at 0
+    M_PARAM_RW(1)
+    OPENSEA_TRANSPORT_API bool decrement_Hack_SCSI_MP6_SP0_Success(tDevice* M_NONNULL device);
+
+    //! \fn bool increment_Hack_SCSI_Attempted_MP6s(tDevice* M_NONNULL device)
+    //! \brief Increments the passThroughHacks.scsiHacks.attemptedMP6s counter, clamped at MAX_MP6_ATTEMPTS.
+    //! \param device pointer to the tDevice to update
+    //! \returns true if the counter was incremented, false when already at the clamp limit
+    M_PARAM_RW(1)
+    OPENSEA_TRANSPORT_API bool increment_Hack_SCSI_Attempted_MP6s(tDevice* M_NONNULL device);
+
+    //! \fn bool decrement_Hack_SCSI_Attempted_MP6s(tDevice* M_NONNULL device)
+    //! \brief Decrements the passThroughHacks.scsiHacks.attemptedMP6s counter, clamped at 0.
+    //! \param device pointer to the tDevice to update
+    //! \returns true if the counter was decremented, false when already at 0
+    M_PARAM_RW(1)
+    OPENSEA_TRANSPORT_API bool decrement_Hack_SCSI_Attempted_MP6s(tDevice* M_NONNULL device);
+
+    //! \fn bool increment_Hack_SCSI_Successful_MP6s(tDevice* M_NONNULL device)
+    //! \brief Increments the passThroughHacks.scsiHacks.successfulMP6s counter, clamped at UINT8_MAX.
+    //! \param device pointer to the tDevice to update
+    //! \returns true if the counter was incremented, false when already at the clamp limit
+    M_PARAM_RW(1)
+    OPENSEA_TRANSPORT_API bool increment_Hack_SCSI_Successful_MP6s(tDevice* M_NONNULL device);
+
+    //! \fn bool decrement_Hack_SCSI_Successful_MP6s(tDevice* M_NONNULL device)
+    //! \brief Decrements the passThroughHacks.scsiHacks.successfulMP6s counter, clamped at 0.
+    //! \param device pointer to the tDevice to update
+    //! \returns true if the counter was decremented, false when already at 0
+    M_PARAM_RW(1)
+    OPENSEA_TRANSPORT_API bool decrement_Hack_SCSI_Successful_MP6s(tDevice* M_NONNULL device);
+
+    //! \fn bool increment_Hack_SCSI_Attempted_MP10s(tDevice* M_NONNULL device)
+    //! \brief Increments the passThroughHacks.scsiHacks.attemptedMP10s counter, clamped at MAX_MP10_ATTEMPTS.
+    //! \param device pointer to the tDevice to update
+    //! \returns true if the counter was incremented, false when already at the clamp limit
+    M_PARAM_RW(1)
+    OPENSEA_TRANSPORT_API bool increment_Hack_SCSI_Attempted_MP10s(tDevice* M_NONNULL device);
+
+    //! \fn bool decrement_Hack_SCSI_Attempted_MP10s(tDevice* M_NONNULL device)
+    //! \brief Decrements the passThroughHacks.scsiHacks.attemptedMP10s counter, clamped at 0.
+    //! \param device pointer to the tDevice to update
+    //! \returns true if the counter was decremented, false when already at 0
+    M_PARAM_RW(1)
+    OPENSEA_TRANSPORT_API bool decrement_Hack_SCSI_Attempted_MP10s(tDevice* M_NONNULL device);
+
+    //! \fn bool increment_Hack_SCSI_Successful_MP10s(tDevice* M_NONNULL device)
+    //! \brief Increments the passThroughHacks.scsiHacks.successfulMP10s counter, clamped at UINT8_MAX.
+    //! \param device pointer to the tDevice to update
+    //! \returns true if the counter was incremented, false when already at the clamp limit
+    M_PARAM_RW(1)
+    OPENSEA_TRANSPORT_API bool increment_Hack_SCSI_Successful_MP10s(tDevice* M_NONNULL device);
+
+    //! \fn bool decrement_Hack_SCSI_Successful_MP10s(tDevice* M_NONNULL device)
+    //! \brief Decrements the passThroughHacks.scsiHacks.successfulMP10s counter, clamped at 0.
+    //! \param device pointer to the tDevice to update
+    //! \returns true if the counter was decremented, false when already at 0
+    M_PARAM_RW(1)
+    OPENSEA_TRANSPORT_API bool decrement_Hack_SCSI_Successful_MP10s(tDevice* M_NONNULL device);
+
+    //! \fn bool increment_Hack_SCSI_Attempted_LPs(tDevice* M_NONNULL device)
+    //! \brief Increments the passThroughHacks.scsiHacks.attemptedLPs counter, clamped at MAX_LP_ATTEMPTS.
+    //! \param device pointer to the tDevice to update
+    //! \returns true if the counter was incremented, false when already at the clamp limit
+    M_PARAM_RW(1)
+    OPENSEA_TRANSPORT_API bool increment_Hack_SCSI_Attempted_LPs(tDevice* M_NONNULL device);
+
+    //! \fn bool decrement_Hack_SCSI_Attempted_LPs(tDevice* M_NONNULL device)
+    //! \brief Decrements the passThroughHacks.scsiHacks.attemptedLPs counter, clamped at 0.
+    //! \param device pointer to the tDevice to update
+    //! \returns true if the counter was decremented, false when already at 0
+    M_PARAM_RW(1)
+    OPENSEA_TRANSPORT_API bool decrement_Hack_SCSI_Attempted_LPs(tDevice* M_NONNULL device);
+
+    //! \fn bool increment_Hack_SCSI_Successful_LPs(tDevice* M_NONNULL device)
+    //! \brief Increments the passThroughHacks.scsiHacks.successfulLPs counter, clamped at UINT8_MAX.
+    //! \param device pointer to the tDevice to update
+    //! \returns true if the counter was incremented, false when already at the clamp limit
+    M_PARAM_RW(1)
+    OPENSEA_TRANSPORT_API bool increment_Hack_SCSI_Successful_LPs(tDevice* M_NONNULL device);
+
+    //! \fn bool decrement_Hack_SCSI_Successful_LPs(tDevice* M_NONNULL device)
+    //! \brief Decrements the passThroughHacks.scsiHacks.successfulLPs counter, clamped at 0.
+    //! \param device pointer to the tDevice to update
+    //! \returns true if the counter was decremented, false when already at 0
+    M_PARAM_RW(1)
+    OPENSEA_TRANSPORT_API bool decrement_Hack_SCSI_Successful_LPs(tDevice* M_NONNULL device);
+
+    //! \fn bool increment_Hack_SCSI_Attempted_VPDs(tDevice* M_NONNULL device)
+    //! \brief Increments the passThroughHacks.scsiHacks.attemptedVPDs counter, clamped at MAX_VPD_ATTEMPTS.
+    //! \param device pointer to the tDevice to update
+    //! \returns true if the counter was incremented, false when already at the clamp limit
+    M_PARAM_RW(1)
+    OPENSEA_TRANSPORT_API bool increment_Hack_SCSI_Attempted_VPDs(tDevice* M_NONNULL device);
+
+    //! \fn bool decrement_Hack_SCSI_Attempted_VPDs(tDevice* M_NONNULL device)
+    //! \brief Decrements the passThroughHacks.scsiHacks.attemptedVPDs counter, clamped at 0.
+    //! \param device pointer to the tDevice to update
+    //! \returns true if the counter was decremented, false when already at 0
+    M_PARAM_RW(1)
+    OPENSEA_TRANSPORT_API bool decrement_Hack_SCSI_Attempted_VPDs(tDevice* M_NONNULL device);
+
+    //! \fn bool increment_Hack_SCSI_Successful_VPDs(tDevice* M_NONNULL device)
+    //! \brief Increments the passThroughHacks.scsiHacks.successfulVPDs counter, clamped at UINT8_MAX.
+    //! \param device pointer to the tDevice to update
+    //! \returns true if the counter was incremented, false when already at the clamp limit
+    M_PARAM_RW(1)
+    OPENSEA_TRANSPORT_API bool increment_Hack_SCSI_Successful_VPDs(tDevice* M_NONNULL device);
+
+    //! \fn bool decrement_Hack_SCSI_Successful_VPDs(tDevice* M_NONNULL device)
+    //! \brief Decrements the passThroughHacks.scsiHacks.successfulVPDs counter, clamped at 0.
+    //! \param device pointer to the tDevice to update
+    //! \returns true if the counter was decremented, false when already at 0
+    M_PARAM_RW(1)
+    OPENSEA_TRANSPORT_API bool decrement_Hack_SCSI_Successful_VPDs(tDevice* M_NONNULL device);
+
+    //! \fn void set_Hack_ATA_Max_Xfer_Length(tDevice* M_NONNULL device, const uint32_t val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.ataPTHacks.maxTransferLength field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_U32_SETTER(set_Hack_ATA_Max_Xfer_Length);
+
+    //! \fn uint32_t get_Hack_ATA_Max_Xfer_Length(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.ataPTHacks.maxTransferLength field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_U32_GETTER(get_Hack_ATA_Max_Xfer_Length);
+
+    //! \fn void set_Hack_ATA_SCT_Smart_Logs_Only(tDevice* M_NONNULL device, const bool val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.ataPTHacks.smartCommandTransportWithSMARTLogCommandsOnly field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_BOOL_SETTER(set_Hack_ATA_SCT_Smart_Logs_Only);
+
+    //! \fn bool get_Hack_ATA_SCT_Smart_Logs_Only(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.ataPTHacks.smartCommandTransportWithSMARTLogCommandsOnly field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_BOOL_GETTER(get_Hack_ATA_SCT_Smart_Logs_Only);
+
+    //! \fn void set_Hack_ATA_A1_Never_Supported(tDevice* M_NONNULL device, const bool val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.ataPTHacks.a1NeverSupported field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_BOOL_SETTER(set_Hack_ATA_A1_Never_Supported);
+
+    //! \fn bool get_Hack_ATA_A1_Never_Supported(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.ataPTHacks.a1NeverSupported field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_BOOL_GETTER(get_Hack_ATA_A1_Never_Supported);
+
+    //! \fn void set_Hack_ATA_A1_Ext_Command_When_Possible(tDevice* M_NONNULL device, const bool val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.ataPTHacks.a1ExtCommandWhenPossible field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_BOOL_SETTER(set_Hack_ATA_A1_Ext_Command_When_Possible);
+
+    //! \fn bool get_Hack_ATA_A1_Ext_Command_When_Possible(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.ataPTHacks.a1ExtCommandWhenPossible field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_BOOL_GETTER(get_Hack_ATA_A1_Ext_Command_When_Possible);
+
+    //! \fn void set_Hack_ATA_Return_Response_Info_Supported(tDevice* M_NONNULL device, const bool val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.ataPTHacks.returnResponseInfoSupported field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_BOOL_SETTER(set_Hack_ATA_Return_Response_Info_Supported);
+
+    //! \fn bool get_Hack_ATA_Return_Response_Info_Supported(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.ataPTHacks.returnResponseInfoSupported field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_BOOL_GETTER(get_Hack_ATA_Return_Response_Info_Supported);
+
+    //! \fn void set_Hack_ATA_Return_Response_Info_Needs_TDIR(tDevice* M_NONNULL device, const bool val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.ataPTHacks.returnResponseInfoNeedsTDIR field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_BOOL_SETTER(set_Hack_ATA_Return_Response_Info_Needs_TDIR);
+
+    //! \fn bool get_Hack_ATA_Return_Response_Info_Needs_TDIR(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.ataPTHacks.returnResponseInfoNeedsTDIR field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_BOOL_GETTER(get_Hack_ATA_Return_Response_Info_Needs_TDIR);
+
+    //! \fn void set_Hack_ATA_Return_Response_Ignore_Extend_Bit(tDevice* M_NONNULL device, const bool val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.ataPTHacks.returnResponseIgnoreExtendBit field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_BOOL_SETTER(set_Hack_ATA_Return_Response_Ignore_Extend_Bit);
+
+    //! \fn bool get_Hack_ATA_Return_Response_Ignore_Extend_Bit(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.ataPTHacks.returnResponseIgnoreExtendBit field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_BOOL_GETTER(get_Hack_ATA_Return_Response_Ignore_Extend_Bit);
+
+    //! \fn void set_Hack_ATA_Always_Use_TPSIU_For_SAT_Passthrough(tDevice* M_NONNULL device, const bool val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.ataPTHacks.alwaysUseTPSIUForSATPassthrough field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_BOOL_SETTER(set_Hack_ATA_Always_Use_TPSIU_For_SAT_Passthrough);
+
+    //! \fn bool get_Hack_ATA_Always_Use_TPSIU_For_SAT_Passthrough(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.ataPTHacks.alwaysUseTPSIUForSATPassthrough field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_BOOL_GETTER(get_Hack_ATA_Always_Use_TPSIU_For_SAT_Passthrough);
+
+    //! \fn void set_Hack_ATA_Always_Check_Condition_Available(tDevice* M_NONNULL device, const bool val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_BOOL_SETTER(set_Hack_ATA_Always_Check_Condition_Available);
+
+    //! \fn bool get_Hack_ATA_Always_Check_Condition_Available(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_BOOL_GETTER(get_Hack_ATA_Always_Check_Condition_Available);
+
+    //! \fn void set_Hack_ATA_DMA_Mode_Selection(tDevice* M_NONNULL device, const eATA_DMA_Selection val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.ataPTHacks.dmaModeSelection field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_ENUM_SETTER(set_Hack_ATA_DMA_Mode_Selection, eATA_DMA_Selection);
+
+    //! \fn eATA_DMA_Selection get_Hack_ATA_DMA_Mode_Selection(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.ataPTHacks.dmaModeSelection field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_ENUM_GETTER(get_Hack_ATA_DMA_Mode_Selection, eATA_DMA_Selection);
+
+    //! \fn void set_Hack_ATA_DMA_Not_Supported(tDevice* M_NONNULL device, const bool val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.ataPTHacks.dmaNotSupported field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_BOOL_SETTER(set_Hack_ATA_DMA_Not_Supported);
+
+    //! \fn bool get_Hack_ATA_DMA_Not_Supported(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.ataPTHacks.dmaNotSupported field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_BOOL_GETTER(get_Hack_ATA_DMA_Not_Supported);
+
+    //! \fn void set_Hack_ATA_Partial_RTFRs(tDevice* M_NONNULL device, const bool val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.ataPTHacks.partialRTFRs field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_BOOL_SETTER(set_Hack_ATA_Partial_RTFRs);
+
+    //! \fn bool get_Hack_ATA_Partial_RTFRs(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.ataPTHacks.partialRTFRs field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_BOOL_GETTER(get_Hack_ATA_Partial_RTFRs);
+
+    //! \fn void set_Hack_ATA_No_RTFRs_Possible(tDevice* M_NONNULL device, const bool val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.ataPTHacks.noRTFRsPossible field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_BOOL_SETTER(set_Hack_ATA_No_RTFRs_Possible);
+
+    //! \fn bool get_Hack_ATA_No_RTFRs_Possible(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.ataPTHacks.noRTFRsPossible field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_BOOL_GETTER(get_Hack_ATA_No_RTFRs_Possible);
+
+    //! \fn void set_Hack_ATA_Multi_Sector_PIO_With_Multiple_Mode(tDevice* M_NONNULL device, const bool val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.ataPTHacks.multiSectorPIOWithMultipleMode field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_BOOL_SETTER(set_Hack_ATA_Multi_Sector_PIO_With_Multiple_Mode);
+
+    //! \fn bool get_Hack_ATA_Multi_Sector_PIO_With_Multiple_Mode(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.ataPTHacks.multiSectorPIOWithMultipleMode field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_BOOL_GETTER(get_Hack_ATA_Multi_Sector_PIO_With_Multiple_Mode);
+
+    //! \fn void set_Hack_ATA_Single_Sector_PIO_Only(tDevice* M_NONNULL device, const bool val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.ataPTHacks.singleSectorPIOOnly field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_BOOL_SETTER(set_Hack_ATA_Single_Sector_PIO_Only);
+
+    //! \fn bool get_Hack_ATA_Single_Sector_PIO_Only(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.ataPTHacks.singleSectorPIOOnly field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_BOOL_GETTER(get_Hack_ATA_Single_Sector_PIO_Only);
+
+    //! \fn void set_Hack_ATA_28_Bit_Only(tDevice* M_NONNULL device, const bool val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.ataPTHacks.ata28BitOnly field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_BOOL_SETTER(set_Hack_ATA_28_Bit_Only);
+
+    //! \fn bool get_Hack_ATA_28_Bit_Only(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.ataPTHacks.ata28BitOnly field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_BOOL_GETTER(get_Hack_ATA_28_Bit_Only);
+
+    //! \fn void set_Hack_ATA_No_Multiple_Mode_Commands(tDevice* M_NONNULL device, const bool val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.ataPTHacks.noMultipleModeCommands field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_BOOL_SETTER(set_Hack_ATA_No_Multiple_Mode_Commands);
+
+    //! \fn bool get_Hack_ATA_No_Multiple_Mode_Commands(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.ataPTHacks.noMultipleModeCommands field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_BOOL_GETTER(get_Hack_ATA_No_Multiple_Mode_Commands);
+
+    //! \fn void set_Hack_ATA_Limited_Use_TPSIU(tDevice* M_NONNULL device, const bool val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.ataPTHacks.limitedUseTPSIU field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_BOOL_SETTER(set_Hack_ATA_Limited_Use_TPSIU);
+
+    //! \fn bool get_Hack_ATA_Limited_Use_TPSIU(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.ataPTHacks.limitedUseTPSIU field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_BOOL_GETTER(get_Hack_ATA_Limited_Use_TPSIU);
+
+    //! \fn void set_Hack_ATA_Disable_Check_Condition(tDevice* M_NONNULL device, const bool val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.ataPTHacks.disableCheckCondition field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_BOOL_SETTER(set_Hack_ATA_Disable_Check_Condition);
+
+    //! \fn bool get_Hack_ATA_Disable_Check_Condition(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.ataPTHacks.disableCheckCondition field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_BOOL_GETTER(get_Hack_ATA_Disable_Check_Condition);
+
+    //! \fn void set_Hack_ATA_Check_Condition_Empty(tDevice* M_NONNULL device, const bool val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.ataPTHacks.checkConditionEmpty field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_BOOL_SETTER(set_Hack_ATA_Check_Condition_Empty);
+
+    //! \fn bool get_Hack_ATA_Check_Condition_Empty(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.ataPTHacks.checkConditionEmpty field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_BOOL_GETTER(get_Hack_ATA_Check_Condition_Empty);
+
+    //! \fn void set_Hack_ATA_Possibly_Emulated_NVMe(tDevice* M_NONNULL device, const bool val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.ataPTHacks.possilbyEmulatedNVMe field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_BOOL_SETTER(set_Hack_ATA_Possibly_Emulated_NVMe);
+
+    //! \fn bool get_Hack_ATA_Possibly_Emulated_NVMe(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.ataPTHacks.possilbyEmulatedNVMe field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_BOOL_GETTER(get_Hack_ATA_Possibly_Emulated_NVMe);
+
+    //! \fn void set_Hack_ATA_Known_Realtek_USB(tDevice* M_NONNULL device, const bool val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.ataPTHacks.knownRealtekUSB field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_BOOL_SETTER(set_Hack_ATA_Known_Realtek_USB);
+
+    //! \fn bool get_Hack_ATA_Known_Realtek_USB(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.ataPTHacks.knownRealtekUSB field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_BOOL_GETTER(get_Hack_ATA_Known_Realtek_USB);
+
+    //! \fn void set_Hack_ATA_SMART_Enabled(tDevice* M_NONNULL device, const bool val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.ataPTHacks.smartEnabled field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_BOOL_SETTER(set_Hack_ATA_SMART_Enabled);
+
+    //! \fn bool get_Hack_ATA_SMART_Enabled(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.ataPTHacks.smartEnabled field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_BOOL_GETTER(get_Hack_ATA_SMART_Enabled);
+
+    //! \fn void set_Hack_ATA_Retry_Passthrough_Type(tDevice* M_NONNULL device, const eRetryPTType val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.ataPTHacks.retryPassthroughType field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_ENUM_SETTER(set_Hack_ATA_Retry_Passthrough_Type, eRetryPTType);
+
+    //! \fn eRetryPTType get_Hack_ATA_Retry_Passthrough_Type(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.ataPTHacks.retryPassthroughType field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_ENUM_GETTER(get_Hack_ATA_Retry_Passthrough_Type, eRetryPTType);
+
+    //! \fn void set_Hack_ATA_JM_PT_Dev_Set(tDevice* M_NONNULL device, const bool val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.ataPTHacks.jmPTDevSet field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_BOOL_SETTER(set_Hack_ATA_JM_PT_Dev_Set);
+
+    //! \fn bool get_Hack_ATA_JM_PT_Dev_Set(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.ataPTHacks.jmPTDevSet field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_BOOL_GETTER(get_Hack_ATA_JM_PT_Dev_Set);
+
+    //! \fn void set_Hack_ATA_Non_Data_Count_Broken(tDevice* M_NONNULL device, const bool val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.ataPTHacks.nonDataCountBroken field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_BOOL_SETTER(set_Hack_ATA_Non_Data_Count_Broken);
+
+    //! \fn bool get_Hack_ATA_Non_Data_Count_Broken(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.ataPTHacks.nonDataCountBroken field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_BOOL_GETTER(get_Hack_ATA_Non_Data_Count_Broken);
+
+    //! \fn void set_Hack_ATA_Non_Data_LBA_Broken(tDevice* M_NONNULL device, const bool val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.ataPTHacks.nonDataLBABroken field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_BOOL_SETTER(set_Hack_ATA_Non_Data_LBA_Broken);
+
+    //! \fn bool get_Hack_ATA_Non_Data_LBA_Broken(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.ataPTHacks.nonDataLBABroken field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_BOOL_GETTER(get_Hack_ATA_Non_Data_LBA_Broken);
+
+    //! \fn void set_Hack_ATA_Fixed_Sense_Hack(tDevice* M_NONNULL device, const eSATFixedFormatSenseHack val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.ataPTHacks.fixedSenseHack field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_ENUM_SETTER(set_Hack_ATA_Fixed_Sense_Hack, eSATFixedFormatSenseHack);
+
+    //! \fn eSATFixedFormatSenseHack get_Hack_ATA_Fixed_Sense_Hack(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.ataPTHacks.fixedSenseHack field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_ENUM_GETTER(get_Hack_ATA_Fixed_Sense_Hack, eSATFixedFormatSenseHack);
+
+    //! \fn void set_Hack_ATA_Fixed_Sense_Format(tDevice* M_NONNULL device, const eSAT_Fixed_Sense_Format val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.ataPTHacks.fixedSenseFormat field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_ENUM_SETTER(set_Hack_ATA_Fixed_Sense_Format, eSAT_Fixed_Sense_Format);
+
+    //! \fn eSAT_Fixed_Sense_Format get_Hack_ATA_Fixed_Sense_Format(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.ataPTHacks.fixedSenseFormat field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_ENUM_GETTER(get_Hack_ATA_Fixed_Sense_Format, eSAT_Fixed_Sense_Format);
+
+    //! \fn void set_Hack_ATA_Ident_And_Smart_Only(tDevice* M_NONNULL device, const bool val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.ataPTHacks.identAndSmartOnly field; assigns both provenance flags from source.
+    TDEV_ACCESSOR_BOOL_SETTER(set_Hack_ATA_Ident_And_Smart_Only);
+
+    //! \fn bool get_Hack_ATA_Ident_And_Smart_Only(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.ataPTHacks.identAndSmartOnly field.
+    TDEV_ACCESSOR_BOOL_GETTER(get_Hack_ATA_Ident_And_Smart_Only);
+
+    //! \fn void set_Hack_ATA_SAT_Port_Protocol_Override(tDevice* M_NONNULL device, const uint8_t val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.ataPTHacks.satPortProtocolOverride field; assigns both provenance flags from source.
+    TDEV_ACCESSOR_U8_SETTER(set_Hack_ATA_SAT_Port_Protocol_Override);
+
+    //! \fn uint8_t get_Hack_ATA_SAT_Port_Protocol_Override(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.ataPTHacks.satPortProtocolOverride field (0 = no override).
+    TDEV_ACCESSOR_U8_GETTER(get_Hack_ATA_SAT_Port_Protocol_Override);
+
+    //! \fn void set_Hack_NVMe_Max_Xfer_Length(tDevice* M_NONNULL device, const uint32_t val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.nvmePTHacks.maxTransferLength field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_U32_SETTER(set_Hack_NVMe_Max_Xfer_Length);
+
+    //! \fn uint32_t get_Hack_NVMe_Max_Xfer_Length(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.nvmePTHacks.maxTransferLength field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_U32_GETTER(get_Hack_NVMe_Max_Xfer_Length);
+
+    //! \fn void set_Hack_NVMe_Limited_Passthrough_Capabilities(tDevice* M_NONNULL device, const bool val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.nvmePTHacks.limitedPassthroughCapabilities field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_BOOL_SETTER(set_Hack_NVMe_Limited_Passthrough_Capabilities);
+
+    //! \fn bool get_Hack_NVMe_Limited_Passthrough_Capabilities(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.nvmePTHacks.limitedPassthroughCapabilities field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_BOOL_GETTER(get_Hack_NVMe_Limited_Passthrough_Capabilities);
+
+    //! \fn void set_Hack_NVMe_Limited_ID_Gen(tDevice* M_NONNULL device, const bool val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.nvmePTHacks.limitedCommandsSupported.identifyGeneric field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_BOOL_SETTER(set_Hack_NVMe_Limited_ID_Gen);
+
+    //! \fn bool get_Hack_NVMe_Limited_ID_Gen(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.nvmePTHacks.limitedCommandsSupported.identifyGeneric field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_BOOL_GETTER(get_Hack_NVMe_Limited_ID_Gen);
+
+    //! \fn void set_Hack_NVMe_Limited_ID_Controller(tDevice* M_NONNULL device, const bool val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.nvmePTHacks.limitedCommandsSupported.identifyController field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_BOOL_SETTER(set_Hack_NVMe_Limited_ID_Controller);
+
+    //! \fn bool get_Hack_NVMe_Limited_ID_Controller(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.nvmePTHacks.limitedCommandsSupported.identifyController field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_BOOL_GETTER(get_Hack_NVMe_Limited_ID_Controller);
+
+    //! \fn void set_Hack_NVMe_Limited_ID_Namespace(tDevice* M_NONNULL device, const bool val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.nvmePTHacks.limitedCommandsSupported.identifyNamespace field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_BOOL_SETTER(set_Hack_NVMe_Limited_ID_Namespace);
+
+    //! \fn bool get_Hack_NVMe_Limited_ID_Namespace(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.nvmePTHacks.limitedCommandsSupported.identifyNamespace field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_BOOL_GETTER(get_Hack_NVMe_Limited_ID_Namespace);
+
+    //! \fn void set_Hack_NVMe_Limited_Get_Log_Page(tDevice* M_NONNULL device, const bool val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.nvmePTHacks.limitedCommandsSupported.getLogPage field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_BOOL_SETTER(set_Hack_NVMe_Limited_Get_Log_Page);
+
+    //! \fn bool get_Hack_NVMe_Limited_Get_Log_Page(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.nvmePTHacks.limitedCommandsSupported.getLogPage field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_BOOL_GETTER(get_Hack_NVMe_Limited_Get_Log_Page);
+
+    //! \fn void set_Hack_NVMe_Limited_Format(tDevice* M_NONNULL device, const bool val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.nvmePTHacks.limitedCommandsSupported.format field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_BOOL_SETTER(set_Hack_NVMe_Limited_Format);
+
+    //! \fn bool get_Hack_NVMe_Limited_Format(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.nvmePTHacks.limitedCommandsSupported.format field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_BOOL_GETTER(get_Hack_NVMe_Limited_Format);
+
+    //! \fn void set_Hack_NVMe_Limited_Get_Features(tDevice* M_NONNULL device, const bool val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.nvmePTHacks.limitedCommandsSupported.getFeatures field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_BOOL_SETTER(set_Hack_NVMe_Limited_Get_Features);
+
+    //! \fn bool get_Hack_NVMe_Limited_Get_Features(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.nvmePTHacks.limitedCommandsSupported.getFeatures field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_BOOL_GETTER(get_Hack_NVMe_Limited_Get_Features);
+
+    //! \fn void set_Hack_NVMe_Limited_Firmware_Download(tDevice* M_NONNULL device, const bool val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.nvmePTHacks.limitedCommandsSupported.firmwareDownload field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_BOOL_SETTER(set_Hack_NVMe_Limited_Firmware_Download);
+
+    //! \fn bool get_Hack_NVMe_Limited_Firmware_Download(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.nvmePTHacks.limitedCommandsSupported.firmwareDownload field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_BOOL_GETTER(get_Hack_NVMe_Limited_Firmware_Download);
+
+    //! \fn void set_Hack_NVMe_Limited_Firmware_Commit(tDevice* M_NONNULL device, const bool val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.nvmePTHacks.limitedCommandsSupported.firmwareCommit field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_BOOL_SETTER(set_Hack_NVMe_Limited_Firmware_Commit);
+
+    //! \fn bool get_Hack_NVMe_Limited_Firmware_Commit(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.nvmePTHacks.limitedCommandsSupported.firmwareCommit field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_BOOL_GETTER(get_Hack_NVMe_Limited_Firmware_Commit);
+
+    //! \fn void set_Hack_NVMe_Limited_Vendor_Unique(tDevice* M_NONNULL device, const bool val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.nvmePTHacks.limitedCommandsSupported.vendorUnique field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_BOOL_SETTER(set_Hack_NVMe_Limited_Vendor_Unique);
+
+    //! \fn bool get_Hack_NVMe_Limited_Vendor_Unique(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.nvmePTHacks.limitedCommandsSupported.vendorUnique field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_BOOL_GETTER(get_Hack_NVMe_Limited_Vendor_Unique);
+
+    //! \fn void set_Hack_NVMe_Limited_Device_Self_Test(tDevice* M_NONNULL device, const bool val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.nvmePTHacks.limitedCommandsSupported.deviceSelfTest field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_BOOL_SETTER(set_Hack_NVMe_Limited_Device_Self_Test);
+
+    //! \fn bool get_Hack_NVMe_Limited_Device_Self_Test(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.nvmePTHacks.limitedCommandsSupported.deviceSelfTest field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_BOOL_GETTER(get_Hack_NVMe_Limited_Device_Self_Test);
+
+    //! \fn void set_Hack_NVMe_Limited_Sanitize(tDevice* M_NONNULL device, const bool val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.nvmePTHacks.limitedCommandsSupported.sanitize field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_BOOL_SETTER(set_Hack_NVMe_Limited_Sanitize);
+
+    //! \fn bool get_Hack_NVMe_Limited_Sanitize(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.nvmePTHacks.limitedCommandsSupported.sanitize field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_BOOL_GETTER(get_Hack_NVMe_Limited_Sanitize);
+
+    //! \fn void set_Hack_NVMe_Limited_NS_Management(tDevice* M_NONNULL device, const bool val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.nvmePTHacks.limitedCommandsSupported.namespaceManagement field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_BOOL_SETTER(set_Hack_NVMe_Limited_NS_Management);
+
+    //! \fn bool get_Hack_NVMe_Limited_NS_Management(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.nvmePTHacks.limitedCommandsSupported.namespaceManagement field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_BOOL_GETTER(get_Hack_NVMe_Limited_NS_Management);
+
+    //! \fn void set_Hack_NVMe_Limited_NS_Attachment(tDevice* M_NONNULL device, const bool val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.nvmePTHacks.limitedCommandsSupported.namespaceAttachment field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_BOOL_SETTER(set_Hack_NVMe_Limited_NS_Attachment);
+
+    //! \fn bool get_Hack_NVMe_Limited_NS_Attachment(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.nvmePTHacks.limitedCommandsSupported.namespaceAttachment field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_BOOL_GETTER(get_Hack_NVMe_Limited_NS_Attachment);
+
+    //! \fn void set_Hack_NVMe_Limited_Set_Features(tDevice* M_NONNULL device, const bool val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.nvmePTHacks.limitedCommandsSupported.setFeatures field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_BOOL_SETTER(set_Hack_NVMe_Limited_Set_Features);
+
+    //! \fn bool get_Hack_NVMe_Limited_Set_Features(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.nvmePTHacks.limitedCommandsSupported.setFeatures field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_BOOL_GETTER(get_Hack_NVMe_Limited_Set_Features);
+
+    //! \fn void set_Hack_NVMe_Limited_MI_Send(tDevice* M_NONNULL device, const bool val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.nvmePTHacks.limitedCommandsSupported.miSend field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_BOOL_SETTER(set_Hack_NVMe_Limited_MI_Send);
+
+    //! \fn bool get_Hack_NVMe_Limited_MI_Send(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.nvmePTHacks.limitedCommandsSupported.miSend field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_BOOL_GETTER(get_Hack_NVMe_Limited_MI_Send);
+
+    //! \fn void set_Hack_NVMe_Limited_MI_Receive(tDevice* M_NONNULL device, const bool val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.nvmePTHacks.limitedCommandsSupported.miReceive field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_BOOL_SETTER(set_Hack_NVMe_Limited_MI_Receive);
+
+    //! \fn bool get_Hack_NVMe_Limited_MI_Receive(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.nvmePTHacks.limitedCommandsSupported.miReceive field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_BOOL_GETTER(get_Hack_NVMe_Limited_MI_Receive);
+
+    //! \fn void set_Hack_NVMe_Limited_Security_Send(tDevice* M_NONNULL device, const bool val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.nvmePTHacks.limitedCommandsSupported.securitySend field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_BOOL_SETTER(set_Hack_NVMe_Limited_Security_Send);
+
+    //! \fn bool get_Hack_NVMe_Limited_Security_Send(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.nvmePTHacks.limitedCommandsSupported.securitySend field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_BOOL_GETTER(get_Hack_NVMe_Limited_Security_Send);
+
+    //! \fn void set_Hack_NVMe_Limited_Security_Receive(tDevice* M_NONNULL device, const bool val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.nvmePTHacks.limitedCommandsSupported.securityReceive field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_BOOL_SETTER(set_Hack_NVMe_Limited_Security_Receive);
+
+    //! \fn bool get_Hack_NVMe_Limited_Security_Receive(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.nvmePTHacks.limitedCommandsSupported.securityReceive field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_BOOL_GETTER(get_Hack_NVMe_Limited_Security_Receive);
+
+    //! \fn void set_Hack_NVMe_Limited_Format_User_Erase(tDevice* M_NONNULL device, const bool val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.nvmePTHacks.limitedCommandsSupported.formatUserSecureErase field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_BOOL_SETTER(set_Hack_NVMe_Limited_Format_User_Erase);
+
+    //! \fn bool get_Hack_NVMe_Limited_Format_User_Erase(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.nvmePTHacks.limitedCommandsSupported.formatUserSecureErase field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_BOOL_GETTER(get_Hack_NVMe_Limited_Format_User_Erase);
+
+    //! \fn void set_Hack_NVMe_Limited_Format_Crypto_Erase(tDevice* M_NONNULL device, const bool val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.nvmePTHacks.limitedCommandsSupported.formatCryptoSecureErase field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_BOOL_SETTER(set_Hack_NVMe_Limited_Format_Crypto_Erase);
+
+    //! \fn bool get_Hack_NVMe_Limited_Format_Crypto_Erase(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.nvmePTHacks.limitedCommandsSupported.formatCryptoSecureErase field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_BOOL_GETTER(get_Hack_NVMe_Limited_Format_Crypto_Erase);
+
+    //! \fn void set_Hack_NVMe_Limited_Sanitize_Crypto(tDevice* M_NONNULL device, const bool val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.nvmePTHacks.limitedCommandsSupported.sanitizeCrypto field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_BOOL_SETTER(set_Hack_NVMe_Limited_Sanitize_Crypto);
+
+    //! \fn bool get_Hack_NVMe_Limited_Sanitize_Crypto(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.nvmePTHacks.limitedCommandsSupported.sanitizeCrypto field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_BOOL_GETTER(get_Hack_NVMe_Limited_Sanitize_Crypto);
+
+    //! \fn void set_Hack_NVMe_Limited_Sanitize_Block(tDevice* M_NONNULL device, const bool val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.nvmePTHacks.limitedCommandsSupported.sanitizeBlock field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_BOOL_SETTER(set_Hack_NVMe_Limited_Sanitize_Block);
+
+    //! \fn bool get_Hack_NVMe_Limited_Sanitize_Block(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.nvmePTHacks.limitedCommandsSupported.sanitizeBlock field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_BOOL_GETTER(get_Hack_NVMe_Limited_Sanitize_Block);
+
+    //! \fn void set_Hack_NVMe_Limited_Sanitize_Overwrite(tDevice* M_NONNULL device, const bool val, const ePassthroughHackSource source)
+    //! \brief Sets the passThroughHacks.nvmePTHacks.limitedCommandsSupported.sanitizeOverwrite field of the tDevice passThroughHacks structure; assigns both provenance flags from source.
+    //! \param device pointer to the tDevice to update
+    //! \param val value to store
+    //! \param source provenance of how this hack value was determined (ePassthroughHackSource)
+    TDEV_ACCESSOR_BOOL_SETTER(set_Hack_NVMe_Limited_Sanitize_Overwrite);
+
+    //! \fn bool get_Hack_NVMe_Limited_Sanitize_Overwrite(const tDevice* M_NONNULL device)
+    //! \brief Gets the passThroughHacks.nvmePTHacks.limitedCommandsSupported.sanitizeOverwrite field of the tDevice passThroughHacks structure.
+    //! \param device pointer to the tDevice to read
+    //! \returns the current value of the field
+    TDEV_ACCESSOR_BOOL_GETTER(get_Hack_NVMe_Limited_Sanitize_Overwrite);
+
+    #undef TDEV_ACCESSOR_BOOL_SETTER
+    #undef TDEV_ACCESSOR_BOOL_GETTER
+    #undef TDEV_ACCESSOR_U32_SETTER
+    #undef TDEV_ACCESSOR_U32_GETTER
+    #undef TDEV_ACCESSOR_I8_SETTER
+    #undef TDEV_ACCESSOR_I8_GETTER
+    #undef TDEV_ACCESSOR_U8_SETTER
+    #undef TDEV_ACCESSOR_U8_GETTER
+    #undef TDEV_ACCESSOR_ENUM_SETTER
+    #undef TDEV_ACCESSOR_ENUM_GETTER
     // Set the output stream for verbose output for a given device.
     // This must be opened with write permissions as fprintf and fputs will be used to write to it.
     M_PARAM_RW(1)
@@ -2331,9 +4016,11 @@ typedef errno_t lasterror_t; // errno in POSIX OSs
         USB_Vendor_Adaptec                            = 0x03F3,
         USB_Vendor_Buffalo                            = 0x0411,
         USB_Vendor_TI                                 = 0x0451,
+        USB_Vendor_Logitec_Inc                        = 0x046D,
         USB_Vendor_Seagate                            = 0x0477,
         USB_Vendor_Integrated_Techonology_Express_Inc = 0x048D,
         USB_Vendor_Cypress                            = 0x04B4,
+        USB_Vendor_IO_DATA                            = 0x04BB,
         USB_Vendor_Samsung                            = 0x04E8,
         USB_Vendor_Sunplus                            = 0x04FC,
         USB_Vendor_Alcor_Micro_Corp                   = 0x058F,
@@ -2341,6 +4028,7 @@ typedef errno_t lasterror_t; // errno in POSIX OSs
         USB_Vendor_GenesysLogic                       = 0x05E3,
         USB_Vendor_Prolific                           = 0x067B,
         USB_Vendor_SanDisk_Corp                       = 0x0781,
+        USB_Vendor_Logitec_Corp                       = 0x0789,
         USB_Vendor_Silicon_Motion                     = 0x090C,
         USB_Vendor_Oxford                             = 0x0928,
         USB_Vendor_Seagate_RSS                        = 0x0BC2,
@@ -3401,6 +5089,33 @@ typedef errno_t lasterror_t; // errno in POSIX OSs
     M_PARAM_RW_SIZE(1, 2)
     OPENSEA_TRANSPORT_API eReturnValues calculate_Checksum(uint8_t* M_NONNULL pBuf, uint32_t blockSize);
 
+    //! \enum eCommandXferSizeType
+    //! \brief Specify what way to calculate the transfer size for a command.
+    //! \details This enum is meant to help simplify how to determine an appropriate
+    //! transfer size given a specific type of operation being performed.
+    //! Doing a read/write the way the OS does? Use COMMAND_XFER_SIZE_TYPE_DEFAULT.
+    //! Pulling a log specific to the drive type? Use COMMAND_XFER_SIZE_TYPE_NATIVE.
+    M_DECLARE_ENUM(eCommandXferSizeType,
+        /*!< Default method, or the way the OS would talk to the drive.
+        For ATA attached via SCSI/USB, essentially looks at SCSI type commands (read/write)
+        to determine what transfer size to use. Same as NVMe via SCSI/USB*/
+        COMMAND_XFER_SIZE_TYPE_DEFAULT,
+        /*!< Allocate based on the native command set to the type of drive. For SAS, this is
+        exactly the same as above, but for ATA attached over SCSI/USB, this determines a transfer
+        size that should work when passing the command through to the device. Same with NVMe
+        that is attached over USB or tri-mode HBA and passing commands through. */
+        COMMAND_XFER_SIZE_TYPE_NATIVE
+    );
+
+    //! \brief  Gets the transfer size for a device based on the specified transfer size type.
+    //! \details This function determines the appropriate transfer size for a device, taking into account OS limitations
+    //!          and any hacks that may be necessary for compatibility. The \a xferSizeType used changes how this is calculated since
+    //!          limits may vary depending on what you are doing and how the device is attached.
+    //! \param[in] device = pointer to the device struct.
+    //! \param[in] xferSizeType = the type of transfer size calculation to use (default or native).
+    //! \return The transfer size in bytes that should be used for the device.
+    M_PARAM_RO(1) OPENSEA_TRANSPORT_API uint32_t get_Transfer_Size_For_Device(const tDevice* M_NONNULL device, eCommandXferSizeType xferSizeType);
+
     //-----------------------------------------------------------------------------
     //
     //  get_Sector_Count_For_Read_Write(const tDevice *device)
@@ -3494,313 +5209,421 @@ typedef errno_t lasterror_t; // errno in POSIX OSs
                                                       uint32_t                     driveToRemoveIdx,
                                                       volatile uint32_t* M_NONNULL numberOfDevices);
 
+    //! \brief Checks if the device is communicating with CSMI (Common Storage Management Interface)
+    //! \param[in] device The device to check for CSMI communication
+    //! \retval true if the device is communicating with CSMI
+    //! \retval false if the device is not communicating with CSMI
     M_PARAM_RO(1) M_NODISCARD OPENSEA_TRANSPORT_API bool is_CSMI_Device(const tDevice* M_NONNULL device);
 
+    //! \brief Returns true if the recording medium is removeable, false if not.
+    //! \details This checks for the removable medium (rmb) bit in inquiry/identify data reported by
+    //! the device. While this generally points to something like floppy/zipdisk/sdcard/etc that may
+    //! be removed from the device, some devices will fake this bit for one reason or another.
+    //! \param[in] device The device to check for removable media
+    //! \retval true if the device reports removable medium
+    //! \retval false if the device reports non-removable medium. I.E. Fixed medium like a hard drive
     M_PARAM_RO(1) M_NODISCARD OPENSEA_TRANSPORT_API bool is_Removable_Media(const tDevice* M_NONNULL device);
 
+    //! \brief Compatibility forwarder for the legacy per-vendor passthrough hacks; the profile
+    //! table (adapter_info.h) replaced it. The SAT-to-legacy runtime retry is driven by the
+    //! profile's retryPassthroughType value (eRetryPTType), not by a call out of this table.
+    //! \deprecated Use adapter_Apply_Profile() from adapter_info.h instead; legacy per-vendor passthrough hacks are now data from the adapter profile table.
+    //! \param[in] device The device to set up passthrough hacks for
+    //! \retval true if the passthrough hacks were successfully set up
+    //! \retval false if the passthrough hacks could not be set up
+    M_DEPRECATED_REASON("Switch to adapter_Apply_Profile() from adapter_info.h; legacy per-vendor passthrough hacks are now data from the adapter profile table")
     M_PARAM_RW(1) OPENSEA_TRANSPORT_API bool setup_Passthrough_Hacks_By_ID(tDevice* M_NONNULL device);
 
-    // This is exposed for retrying from SAT to Jmicron passthrough - TJE
-    M_PARAM_RW(1)
-    M_NODISCARD bool set_JMicron_Legacy_PT_Hacks(tDevice* M_NONNULL device);
-
-    // helper functions to make tDevice structure opaque
-    //-----------------------------------------------------------------------------
-    //
-    //  get_Device_Struct_size()
-    //
-    //! \brief  Returns tDevice structure size.
-    //
-    //  Entry:
-    //!   \param[in] none
-    //
-    //  Exit:
-    //!   \return size_t size of device struct
-    //
-    //-----------------------------------------------------------------------------
+    //! \brief Returns tDevice structure size in bytes
+    //! \retval size_t size of device struct
     M_NODISCARD OPENSEA_TRANSPORT_API M_CONST_FUNC size_t get_Device_Struct_size(void) M_UNSEQUENCED;
 
-    //-----------------------------------------------------------------------------
-    //
-    //  get_Device_Block_Version()
-    //
-    //! \brief  Returns tDevice structure version.
-    //
-    //  Entry:
-    //!   \param[in] none
-    //
-    //  Exit:
-    //!   \return size_t size of device struct
-    //
-    //-----------------------------------------------------------------------------
+    //! \brief Returns the block version of the tDevice structure
+    //! \retval uint32_t block version of the device struct
     M_NODISCARD OPENSEA_TRANSPORT_API M_CONST_FUNC uint32_t get_Device_Block_Version(void) M_UNSEQUENCED;
 
-    //-----------------------------------------------------------------------------
-    //
-    //  initialize_Device_struct()
-    //
-    //! \brief  initializes the tDevice structure to be used with get_Device().
-    //
-    //  Entry:
-    //!   \param[in] device = pointer to the device struct.
-    //!   \param[in] deviceSize = size of device struct.
-    //!   \param[in] blockVersion = device structure version.
-    //
-    //  Exit:
-    //!   \return int SUCCESS if passes !SUCCESS if deviceSize or blockVersion is wrong
-    //
-    //-----------------------------------------------------------------------------
+    //! \brief Initializes the tDevice structure to be used with get_Device().
+    //! \param[in] device Pointer to the device struct.
+    //! \param[in] deviceSize Size of the device struct. \sa get_Device_Struct_size()
+    //! \param[in] blockVersion Device structure version. \sa get_Device_Block_Version()
+    //! \retval 0 for successful initialization
+    //! \retval -1 for unsucessful initialization or a bad parameter was passed
     M_PARAM_RW(1)
     M_NODISCARD OPENSEA_TRANSPORT_API int32_t initialize_Device_struct(tDevice* M_NONNULL device,
                                                                        uint32_t           deviceSize,
                                                                        uint32_t           blockVersion);
 
-    //-----------------------------------------------------------------------------
-    //
-    //  get_Device_DriveType(tDevice *device)
-    //
-    //! \brief  Returns DriveType from tDevice structure.
-    //
-    //  Entry:
-    //!   \param[in] device = pointer to the device struct.
-    //
-    //  Exit:
-    //!   \return enum value for DriveType from device struct
-    //
-    //-----------------------------------------------------------------------------
+    //! \brief Returns DriveType from tDevice structure.
+    //! \param[in] device Pointer to the device struct.
+    //! \retval eDriveType enum value for DriveType from device struct
+    //! \retval UNKNOWN_DRIVE if the device pointer is NULL
     M_PARAM_RO(1)
     M_NODISCARD OPENSEA_TRANSPORT_API eDriveType get_Device_DriveType(const tDevice* M_NONNULL device);
 
+    //! \brief Sets DriveType in tDevice structure.
+    //! \param[in] device Pointer to the device struct.
+    //! \param[in] driveType DriveType value to set in the device struct.
     M_PARAM_RW(1)
     OPENSEA_TRANSPORT_API void set_Device_DriveType(tDevice* M_NONNULL device, eDriveType driveType);
 
+    //! \brief Returns ZonedType from tDevice structure.
+    //! \param[in] device Pointer to the device struct.
+    //! \retval eZonedDeviceType enum value for ZonedType from device struct
+    //! \retval ZONED_TYPE_NOT_ZONED if the device pointer is NULL
+    M_PARAM_RO(1)
+    M_NODISCARD OPENSEA_TRANSPORT_API eZonedDeviceType get_Device_Zoned_Type(const tDevice* M_NONNULL device);
+
+    //! \brief Sets ZonedType in tDevice structure.
+    //! \param[in] device Pointer to the device struct.
+    //! \param[in] zonedType ZonedType value to set in the device struct.
+    M_PARAM_RW(1)
+    OPENSEA_TRANSPORT_API void set_Device_Zoned_Type(tDevice* M_NONNULL device, eZonedDeviceType zonedType);
+
+    //! \brief Returns InterfaceType from tDevice structure.
+    //! \param[in] device Pointer to the device struct.
+    //! \retval eInterfaceType enum value for InterfaceType from device struct
+    //! \retval UNKNOWN_INTERFACE if the device pointer is NULL
     M_PARAM_RO(1)
     M_NODISCARD OPENSEA_TRANSPORT_API M_PURE_FUNC eInterfaceType
     get_Device_InterfaceType(const tDevice* M_NONNULL device) M_REPRODUCIBLE;
 
+    //! \brief Sets InterfaceType in tDevice structure.
+    //! \param[in] device Pointer to the device struct.
+    //! \param[in] interfaceType InterfaceType value to set in the device struct.
     M_PARAM_RW(1)
     OPENSEA_TRANSPORT_API void set_Device_InterfaceType(tDevice* M_NONNULL device, eInterfaceType interfaceType);
 
+    //! \brief Returns MediaType from tDevice structure.
+    //! \param[in] device Pointer to the device struct.
+    //! \retval eMediaType enum value for MediaType from device struct
+    //! \retval MEDIA_UNKNOWN if the device pointer is NULL
     M_PARAM_RO(1)
     M_NODISCARD OPENSEA_TRANSPORT_API M_PURE_FUNC eMediaType get_Device_MediaType(const tDevice* M_NONNULL device)
         M_REPRODUCIBLE;
 
+    //! \brief Sets MediaType in tDevice structure.
+    //! \param[in] device Pointer to the device struct.
+    //! \param[in] mediaType MediaType value to set in the device struct.
     M_PARAM_RW(1)
     OPENSEA_TRANSPORT_API void set_Device_MediaType(tDevice* M_NONNULL device, eMediaType mediaType);
 
-    //-----------------------------------------------------------------------------
-    //
-    //  get_Device_BlockSize(tDevice *device)
-    //
-    //! \brief  Returns BlockSize from tDevice structure.
-    //
-    //  Entry:
-    //!   \param[in] device = pointer to the device struct.
-    //
-    //  Exit:
-    //!   \return uint32_t value BlockSize from device struct. If device pointer is null, returns 1.
-    //
-    //-----------------------------------------------------------------------------
+    //! \brief Gets the current logical blocksize of the device
+    //! \param[in] device Pointer to the device struct.
+    //! \retval uint32_t value for the logical blocksize of the device.
+    //! \retval 1 if the device pointer is NULL or blocksize is not set.
     M_PARAM_RO(1)
     M_NODISCARD OPENSEA_TRANSPORT_API uint32_t get_Device_BlockSize(const tDevice* M_NONNULL device);
 
+    //! \brief Sets the logical blocksize of the device.
+    //! \param[in] device Pointer to the device struct.
+    //! \param[in] blockSize Logical blocksize value to set in the device struct.
     M_PARAM_RW(1)
     OPENSEA_TRANSPORT_API void set_Device_BlockSize(tDevice* M_NONNULL device, uint32_t blockSize);
 
-    //-----------------------------------------------------------------------------
-    //
-    //  get_Device_PhyBlockSize(tDevice *device)
-    //
-    //! \brief  Returns PhyBlockSize from tDevice structure.
-    //
-    //  Entry:
-    //!   \param[in] device = pointer to the device struct.
-    //
-    //  Exit:
-    //!   \return uint32_t value PhyBlockSize from device struct
-    //
-    //-----------------------------------------------------------------------------
+    //! \brief Gets the physical blocksize of the device.
+    //! \param[in] device Pointer to the device struct.
+    //! \retval uint32_t value for the physical blocksize of the device.
+    //! \retval 0 if the device pointer is NULL
+    //! \note If physical blocksize is not set, it is assumed to be the same as the logical blocksize.
+    //! \note Physical blocksize may not be available on some interfaces or devices if they are not
+    //! capable of reporting a value different from the logical blocksize.
     M_PARAM_RO(1)
     M_NODISCARD OPENSEA_TRANSPORT_API uint32_t get_Device_PhyBlockSize(const tDevice* M_NONNULL device);
 
+    //! \brief Sets the physical blocksize of the device.
+    //! \param[in] device Pointer to the device struct.
+    //! \param[in] phyBlockSize Physical blocksize value to set in the device struct.
     M_PARAM_RW(1)
     OPENSEA_TRANSPORT_API void set_Device_PhyBlockSize(tDevice* M_NONNULL device, uint32_t phyBlockSize);
 
+    //! \brief Gets the logical sectors per physical sector of the device.
+    //! \param[in] device Pointer to the device struct.
+    //! \retval uint16_t value for the logical sectors per physical sector.
+    //! \retval 1 if the device pointer is NULL or physical blocksize is not set.
     M_PARAM_RO(1)
     M_NODISCARD OPENSEA_TRANSPORT_API M_PURE_FUNC uint16_t
     get_Logical_Sectors_Per_Physical_Sector(const tDevice* M_NONNULL device) M_REPRODUCIBLE;
 
+    //! \brief Gets the child device blocksize of the device.
+    //! \param[in] device Pointer to the device struct.
+    //! \retval uint32_t value for the child device blocksize.
+    //! \retval 1 if the device pointer is NULL or the bridge info is not valid.
     M_PARAM_RO(1)
     M_NODISCARD OPENSEA_TRANSPORT_API M_PURE_FUNC uint32_t get_Device_Child_BlockSize(const tDevice* M_NONNULL device)
         M_REPRODUCIBLE;
 
+    //! \brief Sets the child device blocksize of the device.
+    //! \param[in] device Pointer to the device struct.
+    //! \param[in] blockSize Blocksize value to set in the child device struct.
+    //! \note This is typically used for USB devices and others with a SCSI translator present. Since a SATL
+    //! may provide a translation (for example masking to show as 4K blocks instead of 512B), this may report
+    //! a different value than the translated device blocksize.
     M_PARAM_RW(1)
     OPENSEA_TRANSPORT_API void set_Device_Child_BlockSize(tDevice* M_NONNULL device, uint32_t blockSize);
 
+    //! \brief Gets the child device physical blocksize of the device.
+    //! \param[in] device Pointer to the device struct.
+    //! \retval uint32_t value for the child device physical blocksize.
+    //! \retval 1 if the device pointer is NULL or the bridge info is not valid.
     M_PARAM_RO(1)
     M_NODISCARD OPENSEA_TRANSPORT_API M_PURE_FUNC uint32_t
     get_Device_Child_PhyBlockSize(const tDevice* M_NONNULL device) M_REPRODUCIBLE;
 
+    //! \brief Sets the child device physical blocksize of the device.
+    //! \param[in] device Pointer to the device struct.
+    //! \param[in] phyBlockSize Physical blocksize value to set in the child device struct.
+    //! \note The child device physical blocksize may not be available on some interfaces or devices.
     M_PARAM_RW(1)
     OPENSEA_TRANSPORT_API void set_Device_Child_PhyBlockSize(tDevice* M_NONNULL device, uint32_t phyBlockSize);
 
+    //! \brief Gets the number of logical sectors per physical sector for the child device.
+    //! \param[in] device Pointer to the device struct.
+    //! \retval uint16_t value for the number of logical sectors per physical sector.
+    //! \retval 1 if the device pointer is NULL or the bridge info is not valid.
     M_PARAM_RO(1)
     M_NODISCARD OPENSEA_TRANSPORT_API M_PURE_FUNC uint16_t
     get_Child_Logical_Sectors_Per_Physical_Sector(const tDevice* M_NONNULL device) M_REPRODUCIBLE;
 
+    //! \brief Gets the sector alignment of the device.
+    //! \param[in] device Pointer to the device struct.
+    //! \retval uint16_t value for the sector alignment.
+    //! \retval 0 if the device pointer is NULL or the bridge info is not valid.
+    //! \note Standards allowed for different logical sector alignments within a physical sector
+    //! around the Windows XP days in order to allow drivers/operating systems to optimize their performance
+    //! and minimize read-modify-write operations and performance penalties when using MBR partitioning at those times.
+    //! Modern devices typically do not use different alignments anymore and will report 0.
     M_PARAM_RO(1)
     M_NODISCARD OPENSEA_TRANSPORT_API M_PURE_FUNC uint16_t get_Device_Sector_Alignment(const tDevice* M_NONNULL device)
         M_REPRODUCIBLE;
 
+    //! \brief Sets the sector alignment of the device.
+    //! \param[in] device Pointer to the device structure
+    //! \param[in] sectorAlignment Value of the sector alignment to set
     M_PARAM_RW(1)
     OPENSEA_TRANSPORT_API void set_Device_Sector_Alignment(tDevice* M_NONNULL device, uint16_t sectorAlignment);
 
+    //! \brief Get the sector alignment of the child device
+    //! \param[in] device Pointer to the device struct.
+    //! \retval uint16_t value for the sector alignment of the child device.
+    //! \retval 0 if the device pointer is NULL or the bridge info is not valid.
+    //! \note Modern devices typically do not use different alignments anymore and will report 0.
+    //! \note This function retrieves the sector alignment of the child device associated with the given tDevice. This value
+    //! may or may not be masked by a SATL or other translator.
     M_PARAM_RO(1)
     M_NODISCARD OPENSEA_TRANSPORT_API M_PURE_FUNC uint16_t
     get_Device_Child_Sector_Alignment(const tDevice* M_NONNULL device) M_REPRODUCIBLE;
 
+    //! \brief Sets the sector alignment of the child device.
+    //! \param[in] device Pointer to the device structure
+    //! \param[in] sectorAlignment Value of the sector alignment to set
     M_PARAM_RW(1)
     OPENSEA_TRANSPORT_API void set_Device_Child_Sector_Alignment(tDevice* M_NONNULL device, uint16_t sectorAlignment);
 
-    //-----------------------------------------------------------------------------
-    //
-    //  get_Device_MaxLba(uint64_t* maxLba, tDevice* device)
-    //
-    //! \brief  Returns MaxLba from tDevice structure.
-    //
-    //  Entry:
-    //!   \param[in] maxLba = Pointer to the maxLba variable.
-    //!   \param[in] device = pointer to the device struct.
-    //
-    //  Exit:
-    //!   \return int SUCCESS if passes !SUCCESS if maxLba pointer NULL
-    //
-    //-----------------------------------------------------------------------------
+    //! \brief Get the maximum LBA of the device.
+    //! \param[out] maxLba Pointer to the variable to store the maximum LBA.
+    //! \param[in] device Pointer to the device structure.
+    //! \retval 0 if the operation succeeds
+    //! \retval -1 if maxLba pointer is NULL or device pointer is NULL
+    //! \note Add one to this value if using it to calculate capacity. This is the last addressable block or
+    //! valid value to pass in a read or write command for a single block. Values larger than this will cause
+    //! devices to report ID/Address not found.
     M_PARAM_RW(1)
     M_PARAM_RO(2)
     M_NODISCARD OPENSEA_TRANSPORT_API int32_t get_Device_MaxLba(uint64_t* M_NONNULL      maxLba,
                                                                 const tDevice* M_NONNULL device);
 
+    //! \brief Returns the device MaxLba of the device
+    //! \param[in] Pointer to the device structure
+    //! \return uint64_t value of the maximum LBA of the device.
+    //! \retval 0 is returned if the device pointer is NULL
+    //! \note A device that is format corrupt will also report zero since there are no addressable
+    //! blocks on the device until it has received the format command.
     M_PARAM_RO(1)
     M_NODISCARD OPENSEA_TRANSPORT_API M_PURE_FUNC uint64_t return_Device_MaxLba(const tDevice* M_NONNULL device)
         M_REPRODUCIBLE;
 
+    //! \brief Sets the maximum LBA of the device.
+    //! \param[in] device Pointer to the device structure
+    //! \param[in] maxLba Value of the maximum LBA to set
+    //! \note This function does not perform any validation on the maxLba value.
     M_PARAM_RW(1)
     OPENSEA_TRANSPORT_API void set_Device_MaxLba(tDevice* M_NONNULL device, uint64_t maxLba);
 
+    //! \brief Gets the maximum LBA of the child device.
+    //! \param[out] maxLba Pointer to the variable to store the maximum LBA.
+    //! \param[in] device Pointer to the device structure.
+    //! \retval 0 if the operation succeeds
+    //! \retval -1 if maxLba pointer is NULL or device pointer is NULL
+    //! \note Add one to this value if using it to calculate capacity. This is the last addressable block or
+    //! valid value to pass in a read or write command for a single block. Values larger than this will cause
+    //! devices to report ID/Address not found. 
+    //! \note A child device may report something different if the SATL or other translator performs address translation.
     M_PARAM_RW(1)
     M_PARAM_RO(2)
     M_NODISCARD OPENSEA_TRANSPORT_API int32_t get_Device_Child_MaxLba(uint64_t* M_NONNULL      maxLba,
                                                                       const tDevice* M_NONNULL device);
 
+    //! \brief Returns the maximum LBA of the child device.
+    //! \param[in] device Pointer to the device structure.
+    //! \retval Maximum LBA of the child device.
+    //! \retval 0 if the device is NULL or the bridge info is not valid
+    //! \note Add one to this value if using it to calculate capacity. This is the last addressable block or
+    //! valid value to pass in a read or write command for a single block. Values larger than this will cause
+    //! devices to report ID/Address not found. 
+    //! \note A child device may report something different if the SATL or other translator performs address translation.
     M_PARAM_RO(1)
     M_NODISCARD OPENSEA_TRANSPORT_API M_PURE_FUNC uint64_t return_Device_Child_MaxLba(const tDevice* M_NONNULL device)
         M_REPRODUCIBLE;
 
+    //! \brief Sets the maximum LBA of the child device.
+    //! \param[in] device Pointer to the device structure.
+    //! \param[in] maxLba Value of the maximum LBA to set
+    //! \note This function does not perform any validation on the maxLba value.
     M_PARAM_RW(1)
     OPENSEA_TRANSPORT_API void set_Device_Child_MaxLba(tDevice* M_NONNULL device, uint64_t maxLba);
 
-    //-----------------------------------------------------------------------------
-    //
-    //  get_Device_LUN(tDevice *device)
-    //
-    //! \brief  Returns LUN from tDevice structure.
-    //
-    //  Entry:
-    //!   \param[in] device = pointer to the device struct.
-    //
-    //  Exit:
-    //!   \return uint32_t value LUN from device struct
-    //
-    //-----------------------------------------------------------------------------
+    //! \brief Returns the LUN (logical unit number) of the device.
+    //! \param[in] device Pointer to the device structure.
+    //! \retval LUN of the device.
+    //! \retval 0 if the device is NULL or LUN is not set or has no meaning on this type of device.
     M_PARAM_RO(1)
     M_NODISCARD OPENSEA_TRANSPORT_API M_PURE_FUNC uint32_t get_Device_LUN(const tDevice* M_NONNULL device)
         M_REPRODUCIBLE;
 
-    //-----------------------------------------------------------------------------
-    //
-    //  get_Device_serialNumber(char* dest_serialNumber, tDevice* device)
-    //
-    //! \brief  Returns copy of serialNumber in tDevice.
-    //
-    //  Entry:
-    //!   \param[in] dest_serialNumber = Pointer to the destination array where serialNumber is to be copied.
-    //!   \param[in] device = pointer to the device struct.
-    //
-    //  Exit:
-    //!   \return int32_t number of bytes copied.
-    //
-    //-----------------------------------------------------------------------------
+    //! \brief Retrieves the serial number of the device.
+    //! \param[in] dest_serialNumber Pointer to the destination array where the serial number will be copied.
+    //! \param[in] dest_len Length of the destination array.
+    //! \param[in] device Pointer to the device structure.
+    //! \retval Number of bytes copied to the destination array.
+    //! \retval 0 if dest_serialNumber is NULL or the copy fails.
     M_PARAM_RW_SIZE(1, 2)
     M_PARAM_RO(3)
     M_NODISCARD OPENSEA_TRANSPORT_API int32_t get_Device_serialNumber(char* M_NONNULL          dest_serialNumber,
                                                                       size_t                   dest_len,
                                                                       const tDevice* M_NONNULL device);
 
-    //-----------------------------------------------------------------------------
-    //
-    //  get_Device_serialNumber_length()
-    //
-    //! \brief  Returns string size of serialNumber string in tDevice.
-    //
-    //  Entry:
-    //!   \param[in] none
-    //
-    //  Exit:
-    //!   \return size_t size of string in device struct.
-    //
-    //-----------------------------------------------------------------------------
+    //! \brief Returns the serial number of the device.
+    //! \param[in] device Pointer to the device structure.
+    //! \retval Pointer to the serial number string.
+    //! \retval Empty string if the device is NULL or the serial number is not set.
+    //! \note The returned string is owned by the device structure and should not be modified or freed by the caller.
+    M_PARAM_RO(1)
+    M_NODISCARD
+    M_RETURNS_NONNULL
+    OPENSEA_TRANSPORT_API M_PURE_FUNC const char* M_NONNULL return_Device_Serial_Number(const tDevice* M_NONNULL device) M_REPRODUCIBLE;
+
+    //! \brief Sets the serial number of the device.
+    //! \param[in] device Pointer to the device structure.
+    //! \param[in] serialnumber Pointer to the serial number string to be set. Must be null terminated
+    //! \retval SUCCESS if the serial number was successfully set.
+    //! \retval BAD_PARAMETER if the device or serial number is NULL.
+    //! \retval STRING_TRUNCATED if the serial number was truncated.
+    M_PARAM_RW(1)
+    M_PARAM_RO(2)
+    M_NULL_TERM_STRING(2)
+    M_NODISCARD OPENSEA_TRANSPORT_API eReturnValues set_Device_Serial_Number(tDevice * M_NONNULL device, const char* M_NONNULL serialnumber);
+
+    //! \brief Sets the serial number of the device with a specified length.
+    //! \param[in] device Pointer to the device structure.
+    //! \param[in] serialnumber Pointer to the serial number string to be set. Does not need null termination. Copies until null or length reached.
+    //! \param[in] length Length of the serial number string.
+    //! \retval SUCCESS if the serial number was successfully set.
+    //! \retval BAD_PARAMETER if the device or serial number is NULL or length is 0.
+    //! \retval STRING_TRUNCATED if the serial number was truncated.
+    M_PARAM_RW(1)
+    M_PARAM_RO_SIZE(2, 3)
+    M_NODISCARD OPENSEA_TRANSPORT_API eReturnValues set_Device_Serial_Number_Length(tDevice * M_NONNULL device, const char* M_NONNULL serialnumber, size_t length);
+
+    //! \brief Returns the child serial number of the device.
+    //! \param[in] device Pointer to the device structure.
+    //! \retval Pointer to the child serial number string. Returns an empty string if the device is NULL or the bridge info is not valid.
+    //! \note The returned string is owned by the device structure and should not be modified or freed by the caller.
+    M_PARAM_RO(1)
+    M_NODISCARD
+    M_RETURNS_NONNULL
+    OPENSEA_TRANSPORT_API M_PURE_FUNC const char* M_NONNULL return_Device_Child_Serial_Number(const tDevice* M_NONNULL device) M_REPRODUCIBLE;
+
+    //! \brief Sets the child serial number of the device.
+    //! \param[in] device Pointer to the device structure.
+    //! \param[in] serialnumber Pointer to the serial number string to be set. Must be null terminated.
+    //! \retval SUCCESS if the serial number was successfully set.
+    //! \retval BAD_PARAMETER if the device or serial number is NULL.
+    //! \retval STRING_TRUNCATED if the serial number was truncated.
+    //! \note A successful set also marks the bridge info in the device as valid.
+    M_PARAM_RW(1)
+    M_PARAM_RO(2)
+    M_NULL_TERM_STRING(2)
+    M_NODISCARD OPENSEA_TRANSPORT_API eReturnValues set_Device_Child_Serial_Number(tDevice * M_NONNULL device, const char* M_NONNULL serialnumber);
+
+    //! \brief Sets the child serial number of the device with a specified length.
+    //! \param[in] device Pointer to the device structure.
+    //! \param[in] serialnumber Pointer to the serial number string to be set. Does not need null termination. Copies until null or length reached.
+    //! \param[in] length Length of the serial number string.
+    //! \retval SUCCESS if the serial number was successfully set.
+    //! \retval BAD_PARAMETER if the device or serial number is NULL or length is 0.
+    //! \retval STRING_TRUNCATED if the serial number was truncated.
+    //! \note A successful set also marks the bridge info in the device as valid.
+    M_PARAM_RW(1)
+    M_PARAM_RO_SIZE(2, 3)
+    M_NODISCARD OPENSEA_TRANSPORT_API eReturnValues set_Device_Child_Serial_Number_Length(tDevice * M_NONNULL device, const char* M_NONNULL serialnumber, size_t length);
+
+    //! \brief Returns the length of the serial number string in the device.
+    //! \retval size_t Length of the serial number string, including the null terminator.
+    //! \note This length is constant and defined by SERIAL_NUM_LEN + 1.
     M_NODISCARD OPENSEA_TRANSPORT_API M_CONST_FUNC size_t get_Device_serialNumber_length(void) M_UNSEQUENCED;
 
-    //-----------------------------------------------------------------------------
-    //
-    //  get_Device_T10_vendor_ident(char* dest_T10_vendor_ident, tDevice* device)
-    //
-    //! \brief  Returns copy of T10_vendor_ident in tDevice.
-    //
-    //  Entry:
-    //!   \param[in] dest_serialNumber = Pointer to the destination array where T10_vendor_ident is to be copied.
-    //!   \param[in] device = pointer to the device struct.
-    //
-    //  Exit:
-    //!   \return int32_t number of bytes copied.
-    //
-    //-----------------------------------------------------------------------------
+    //! \brief Retrieves the T10 vendor identifier string from the device.
+    //! \param[in] dest_T10_vendor_ident Pointer to the destination array where the T10 vendor identifier will be copied.
+    //! \param[in] dest_len Length of the destination array.
+    //! \param[in] device Pointer to the device structure.
+    //! \retval int32_t Number of bytes copied to the destination array.
+    //! \retval 0 if an error occurs.
     M_PARAM_RW_SIZE(1, 2)
     M_PARAM_RO(3)
     M_NODISCARD OPENSEA_TRANSPORT_API int32_t get_Device_T10_vendor_ident(char* M_NONNULL dest_T10_vendor_ident,
                                                                           size_t          dest_len,
                                                                           const tDevice* M_NONNULL device);
 
-    //-----------------------------------------------------------------------------
-    //
-    //  get_Device_T10_vendor_ident_length()
-    //
-    //! \brief  Returns string size of T10_vendor_ident string in tDevice.
-    //
-    //  Entry:
-    //!   \param[in] none
-    //
-    //  Exit:
-    //!   \return size_t size of string in device struct.
-    //
-    //-----------------------------------------------------------------------------
+    //! \brief Sets the vendor ID of the device.
+    //! \param[in] device Pointer to the device structure.
+    //! \param[in] vendorID Pointer to the vendor ID string to be set. Must be NULL terminated
+    //! \retval SUCCESS if the vendor ID was successfully set.
+    //! \retval BAD_PARAMETER if the device or vendor ID is NULL.
+    //! \retval STRING_TRUNCATED if the vendor ID was truncated.
+    M_PARAM_RW(1)
+    M_PARAM_RO(2)
+    M_NULL_TERM_STRING(2)
+    M_NODISCARD OPENSEA_TRANSPORT_API eReturnValues set_Device_Vendor_ID(tDevice * M_NONNULL device, const char* M_NONNULL vendorID);
+
+    //! \brief Sets the vendor ID of the device with a specified length.
+    //! \param[in] device Pointer to the device structure.
+    //! \param[in] vendorID Pointer to the vendor ID string to be set. May be null terminated. Copies until null or length is reached.
+    //! \param[in] length Length of the vendor ID string.
+    //! \retval SUCCESS if the vendor ID was successfully set.
+    //! \retval BAD_PARAMETER if the device or vendor ID is NULL.
+    //! \retval STRING_TRUNCATED if the vendor ID was truncated.
+    M_PARAM_RW(1)
+    M_PARAM_RO_SIZE(2, 3)
+    M_NODISCARD OPENSEA_TRANSPORT_API eReturnValues set_Device_Vendor_ID_Length(tDevice * M_NONNULL device, const char* M_NONNULL vendorID, size_t length);
+
+    //! \brief Returns the length of the T10 vendor identification string in the device structure.
+    //! \retval size_t Length of the T10 vendor identification string, including the null terminator.
     M_NODISCARD OPENSEA_TRANSPORT_API M_CONST_FUNC size_t get_Device_T10_vendor_ident_length(void) M_UNSEQUENCED;
 
-    //-----------------------------------------------------------------------------
-    //
-    //  get_Device_product_identification(char* dest_product_identification, tDevice* device)
-    //
-    //! \brief  Returns copy of product_identification in tDevice.
-    //
-    //  Entry:
-    //!   \param[in] dest_serialNumber = Pointer to the destination array where product_identification is to be copied.
-    //!   \param[in] device = pointer to the device struct.
-    //
-    //  Exit:
-    //!   \return int32_t number of bytes copied.
-    //
-    //-----------------------------------------------------------------------------
+    //! \brief Returns the vendor ID of the device.
+    //! \param[in] device Pointer to the device structure.
+    //! \retval const char* Pointer to the vendor ID string. Returns an empty string if the device is NULL.
+    //! \note The returned string is owned by the device structure and should not be modified or freed by the caller.
+    M_PARAM_RO(1)
+    M_NODISCARD
+    M_RETURNS_NONNULL
+    OPENSEA_TRANSPORT_API M_PURE_FUNC const char* M_NONNULL return_Device_Vendor_ID(const tDevice* M_NONNULL device) M_REPRODUCIBLE;
+
+    //! \brief Returns the product identification string of the device. Also known as the model number.
+    //! \param[in] dest_product_identification Pointer to the destination array where the product identification string will be copied.
+    //! \param[in] dest_len Length of the destination array.
+    //! \param[in] device Pointer to the device structure.
+    //! \retval int32_t Number of bytes copied. Returns a 0 if an error occurs.
     M_PARAM_RW_SIZE(1, 2)
     M_PARAM_RO(3)
     M_NODISCARD OPENSEA_TRANSPORT_API int32_t
@@ -3808,89 +5631,191 @@ typedef errno_t lasterror_t; // errno in POSIX OSs
                                       size_t                   dest_len,
                                       const tDevice* M_NONNULL device);
 
-    //-----------------------------------------------------------------------------
-    //
-    //  get_Device_product_identification_length()
-    //
-    //! \brief  Returns string size of product_identification string in tDevice.
-    //
-    //  Entry:
-    //!   \param[in] none
-    //
-    //  Exit:
-    //!   \return size_t size of string in device struct.
-    //
-    //-----------------------------------------------------------------------------
+    //! \brief Returns the product ID of the device.
+    //! \param[in] device Pointer to the device structure.
+    //! \retval const char* Pointer to the product ID string. Returns an empty string if the device is NULL.
+    //! \note The returned string is owned by the device structure and should not be modified or freed by the caller.
+    M_PARAM_RO(1)
+    M_NODISCARD
+    M_RETURNS_NONNULL
+    OPENSEA_TRANSPORT_API M_PURE_FUNC const char* M_NONNULL return_Device_Product_ID(const tDevice* M_NONNULL device) M_REPRODUCIBLE;
+
+    //! \brief Returns the child product ID of the device.
+    //! \param[in] device Pointer to the device structure.
+    //! \retval const char* Pointer to the child product ID string.
+    //! \retval Empty string if the device is NULL or the bridge info is not valid.
+    //! \note The returned string is owned by the device structure and should not be modified or freed by the caller.
+    M_PARAM_RO(1)
+    M_NODISCARD
+    M_RETURNS_NONNULL
+    OPENSEA_TRANSPORT_API M_PURE_FUNC const char* M_NONNULL return_Device_Child_Product_ID(const tDevice* M_NONNULL device) M_REPRODUCIBLE;
+
+    //! \brief Sets the product ID of the device.
+    //! \param[in] device Pointer to the device structure.
+    //! \param[in] productID Pointer to the product ID string.
+    //! \retval SUCCESS if the product ID was successfully set.
+    //! \retval BAD_PARAMETER if the device or product ID is NULL.
+    //! \retval STRING_TRUNCATED if the product ID was truncated.
+    M_PARAM_RW(1)
+    M_PARAM_RO(2)
+    M_NULL_TERM_STRING(2)
+    M_NODISCARD OPENSEA_TRANSPORT_API eReturnValues set_Device_Product_ID(tDevice * M_NONNULL device, const char* M_NONNULL productID);
+
+    //! \brief Sets the product ID of the device with a specified length.
+    //! \param[in] device Pointer to the device structure.
+    //! \param[in] productID Pointer to the product ID string.
+    //! \param[in] length Length of the product ID string.
+    //! \retval SUCCESS if the product ID was successfully set.
+    //! \retval BAD_PARAMETER if the device or product ID is NULL.
+    //! \retval STRING_TRUNCATED if the product ID was truncated.
+    M_PARAM_RW(1)
+    M_PARAM_RO_SIZE(2, 3)
+    M_NODISCARD OPENSEA_TRANSPORT_API eReturnValues set_Device_Product_ID_Length(tDevice * M_NONNULL device, const char* M_NONNULL productID, size_t length);
+
+    //! \brief Sets the child product ID of the device.
+    //! \param[in] device Pointer to the device structure.
+    //! \param[in] productID Pointer to the child product ID string.
+    //! \retval SUCCESS if the child product ID was successfully set.
+    //! \retval BAD_PARAMETER if the device or child product ID is NULL.
+    //! \retval STRING_TRUNCATED if the child product ID was truncated.
+    //! \note A successful set also marks the bridge info in the device as valid.
+    M_PARAM_RW(1)
+    M_PARAM_RO(2)
+    M_NULL_TERM_STRING(2)
+    M_NODISCARD OPENSEA_TRANSPORT_API eReturnValues set_Device_Child_Product_ID(tDevice * M_NONNULL device, const char* M_NONNULL productID);
+
+    //! \brief Sets the child product ID of the device with a specified length.
+    //! \param[in] device Pointer to the device structure.
+    //! \param[in] productID Pointer to the child product ID string.
+    //! \param[in] length Length of the child product ID string.
+    //! \retval SUCCESS if the child product ID was successfully set.
+    //! \retval BAD_PARAMETER if the device or child product ID is NULL.
+    //! \retval STRING_TRUNCATED if the child product ID was truncated.
+    //! \note A successful set also marks the bridge info in the device as valid.
+    M_PARAM_RW(1)
+    M_PARAM_RO_SIZE(2, 3)
+    M_NODISCARD OPENSEA_TRANSPORT_API eReturnValues set_Device_Child_Product_ID_Length(tDevice * M_NONNULL device, const char* M_NONNULL productID, size_t length);
+
+    //! \brief Returns the length of the product identification string in the device.
+    //! \retval size_t Length of the product identification string.
     M_NODISCARD OPENSEA_TRANSPORT_API M_CONST_FUNC size_t get_Device_product_identification_length(void) M_UNSEQUENCED;
 
-    //-----------------------------------------------------------------------------
-    //
-    //  get_Device_product_revision(char* dest_product_revision, tDevice* device)
-    //
-    //! \brief  Returns copy of product_revision in tDevice.
-    //
-    //  Entry:
-    //!   \param[in] dest_serialNumber = Pointer to the destination array where product_revision is to be copied.
-    //!   \param[in] device = pointer to the device struct.
-    //
-    //  Exit:
-    //!   \return int32_t number of bytes copied.
-    //
-    //-----------------------------------------------------------------------------
+    //! \brief Retrieves the product revision string from the device. Also known as the firmware version.
+    //! \param[in] dest_product_revision Pointer to the destination array where the product revision string will be copied.
+    //! \param[in] dest_len Length of the destination array.
+    //! \param[in] device Pointer to the device structure.
+    //! \retval int32_t Number of bytes copied. Returns 0 if the destination pointer is NULL or the copy fails.
     M_PARAM_RW_SIZE(1, 2)
     M_PARAM_RO(3)
     M_NODISCARD OPENSEA_TRANSPORT_API int32_t get_Device_product_revision(char* M_NONNULL dest_product_revision,
                                                                           size_t          dest_len,
                                                                           const tDevice* M_NONNULL device);
 
-    //-----------------------------------------------------------------------------
-    //
-    //  get_Device_product_revision_length()
-    //
-    //! \brief  Returns string size of product_revision string in tDevice.
-    //
-    //  Entry:
-    //!   \param[in] none
-    //
-    //  Exit:
-    //!   \return size_t size of string in device struct.
-    //
-    //-----------------------------------------------------------------------------
+    //! \brief Returns the device product revision string. Also known as the firmware version.
+    //! \param[in] device Pointer to the device structure.
+    //! \retval const char* Pointer to the product revision string.
+    //! \note The returned string is owned by the device structure and should not be modified or freed by the caller.
+    M_PARAM_RO(1)
+    M_NODISCARD
+    M_RETURNS_NONNULL
+    OPENSEA_TRANSPORT_API M_PURE_FUNC const char* M_NONNULL return_Device_Product_Revision(const tDevice* M_NONNULL device) M_REPRODUCIBLE;
+
+    //! \brief Returns the child device product revision string. Also known as the firmware version.
+    //! \param[in] device Pointer to the device structure.
+    //! \retval const char* Pointer to the child product revision string.
+    //! \note The returned string is owned by the device structure and should not be modified or freed by the caller.
+    M_PARAM_RO(1)
+    M_NODISCARD
+    M_RETURNS_NONNULL
+    OPENSEA_TRANSPORT_API M_PURE_FUNC const char* M_NONNULL return_Device_Child_Product_Revision(const tDevice* M_NONNULL device) M_REPRODUCIBLE;
+
+    //! \brief Sets the device product revision string. Also known as the firmware version.
+    //! \param[in] device Pointer to the device structure.
+    //! \param[in] productRev Pointer to the product revision string.
+    //! \retval SUCCESS if the product revision was successfully set.
+    //! \retval BAD_PARAMETER if the device or product revision is NULL.
+    //! \retval STRING_TRUNCATED if the product revision was truncated.
+    M_PARAM_RW(1)
+    M_PARAM_RO(2)
+    M_NULL_TERM_STRING(2)
+    M_NODISCARD OPENSEA_TRANSPORT_API eReturnValues set_Device_Product_Revision(tDevice * M_NONNULL device, const char* M_NONNULL productRev);
+
+    //! \brief Sets the device product revision string with a specified length. Also known as the firmware version.
+    //! \param[in] device Pointer to the device structure.
+    //! \param[in] productRev Pointer to the product revision string.
+    //! \param[in] length Length of the product revision string.
+    //! \retval SUCCESS if the product revision was successfully set.
+    //! \retval BAD_PARAMETER if the device or product revision is NULL.
+    //! \retval STRING_TRUNCATED if the product revision was truncated.
+    M_PARAM_RW(1)
+    M_PARAM_RO_SIZE(2, 3)
+    M_NODISCARD OPENSEA_TRANSPORT_API eReturnValues set_Device_Product_Revision_Length(tDevice * M_NONNULL device, const char* M_NONNULL productRev, size_t length);
+
+    //! \brief Sets the child device product revision string. Also known as the firmware version.
+    //! \param[in] device Pointer to the device structure.
+    //! \param[in] productRev Pointer to the product revision string.
+    //! \retval SUCCESS if the product revision was successfully set.
+    //! \retval BAD_PARAMETER if the device or product revision is NULL.
+    //! \retval STRING_TRUNCATED if the product revision was truncated.
+    //! \note A successful set also marks the bridge info in the device as valid.
+    M_PARAM_RW(1)
+    M_PARAM_RO(2)
+    M_NULL_TERM_STRING(2)
+    M_NODISCARD OPENSEA_TRANSPORT_API eReturnValues set_Device_Child_Product_Revision(tDevice * M_NONNULL device, const char* M_NONNULL productRev);
+
+    //! \brief Sets the child device product revision string with a specified length. Also known as the firmware version.
+    //! \param[in] device Pointer to the device structure.
+    //! \param[in] productRev Pointer to the product revision string.
+    //! \param[in] length Length of the product revision string.
+    //! \retval SUCCESS if the product revision was successfully set.
+    //! \retval BAD_PARAMETER if the device or product revision is NULL.
+    //! \retval STRING_TRUNCATED if the product revision was truncated.
+    //! \note A successful set also marks the bridge info in the device as valid.
+    M_PARAM_RW(1)
+    M_PARAM_RO_SIZE(2, 3)
+    M_NODISCARD OPENSEA_TRANSPORT_API eReturnValues set_Device_Child_Product_Revision_Length(tDevice * M_NONNULL device, const char* M_NONNULL productRev, size_t length);
+
+    //! \brief Returns the length of the product revision string in the device structure.
+    //! \retval size_t Length of the product revision string.
     M_NODISCARD OPENSEA_TRANSPORT_API M_CONST_FUNC size_t get_Device_product_revision_length(void) M_UNSEQUENCED;
 
-    //-----------------------------------------------------------------------------
-    //
-    //  get_Device_worldWideName(uint64_t* worldWideName, tDevice* device)
-    //
-    //! \brief  Returns worldWideName from tDevice structure.
-    //
-    //  Entry:
-    //!   \param[in] worldWideName = Pointer to the worldWideName variable.
-    //!   \param[in] device = pointer to the device struct.
-    //
-    //  Exit:
-    //!   \return int SUCCESS if passes !SUCCESS if worldWideName pointer NULL
-    //
-    //-----------------------------------------------------------------------------
+    //! \brief Retrieves the world wide name of the device.
+    //! \param[out] worldWideName Pointer to the variable where the world wide name will be stored.
+    //! \param[in] device Pointer to the device structure.
+    //! \retval 0 if the world wide name was successfully retrieved.
+    //! \retval -1 if the worldWideName pointer is NULL.
     M_PARAM_RW(1)
     M_PARAM_RO(2)
     M_NODISCARD OPENSEA_TRANSPORT_API int32_t get_Device_worldWideName(uint64_t* M_NONNULL      worldWideName,
                                                                        const tDevice* M_NONNULL device);
 
-    //-----------------------------------------------------------------------------
-    //
-    //  get_Device_lastCommandSenseData(uint8_t* dest_lastCommandSenseData, tDevice* device)
-    //
-    //! \brief  Returns copy of lastCommandSenseData in tDevice.
-    //
-    //  Entry:
-    //!   \param[in] dest_serialNumber = Pointer to the destination array where lastCommandSenseData is to be copied.
-    //!   \param[in] device = pointer to the device struct.
-    //
-    //  Exit:
-    //!   \return int32_t number of bytes copied.
-    //
-    //-----------------------------------------------------------------------------
+    //! \brief Returns the child device world wide name.
+    //! \param[in] device Pointer to the device structure.
+    //! \retval uint64_t World wide name of the child device.
+    //! \retval 0 if the device is NULL or the bridge info is not valid
+    //! \note old devices may not have a WWN. If the device uses NAA format 6 (extended) this is only the first 64 bits.
+    M_PARAM_RO(1)
+    M_NODISCARD OPENSEA_TRANSPORT_API M_PURE_FUNC uint64_t return_Device_Child_WorldWideName(const tDevice* M_NONNULL device)
+        M_REPRODUCIBLE;
+
+    //! \brief Sets the device World Wide Name value
+    //! \param[in] device Pointer to the device structure.
+    //! \param[in] worldWideName The world wide name value to set for the device.
+    M_PARAM_RW(1)
+    OPENSEA_TRANSPORT_API void set_Device_WorldWideName(tDevice *M_NONNULL device, uint64_t worldWideName);
+
+    //! \brief Sets the child device World Wide Name value
+    //! \param[in] device Pointer to the device structure.
+    //! \param[in] worldWideName The world wide name value to set for the child device.
+    M_PARAM_RW(1)
+    OPENSEA_TRANSPORT_API void set_Device_Child_WorldWideName(tDevice *M_NONNULL device, uint64_t worldWideName);
+
+    //! \brief Returns a copy of the last command sense data from the device.
+    //! \param[in] dest_lastCommandSenseData Pointer to the destination array where the last command sense data will be copied.
+    //! \param[in] dest_len Size of the destination array.
+    //! \param[in] device Pointer to the device structure.
+    //! \retval int32_t Number of bytes copied.
+    //! \retval 0 if device is NULL or dest_lastCommandSenseData is NULL.
     M_PARAM_WO_SIZE(1, 2)
     M_PARAM_RO(3)
     M_NODISCARD OPENSEA_TRANSPORT_API int32_t
@@ -3898,160 +5823,82 @@ typedef errno_t lasterror_t; // errno in POSIX OSs
                                     size_t                   dest_len,
                                     const tDevice* M_NONNULL device);
 
-    //-----------------------------------------------------------------------------
-    //
-    //  get_Device_lastCommandSenseData_length()
-    //
-    //! \brief  Returns byte size of lastCommandSenseData array in tDevice.
-    //
-    //  Entry:
-    //!   \param[in] none
-    //
-    //  Exit:
-    //!   \return size_t size of byte array in device struct.
-    //
-    //-----------------------------------------------------------------------------
+    //! \brief Returns the length of the last command sense data array in the device structure.
+    //! \return size_t Size of the last command sense data array.
     M_NODISCARD OPENSEA_TRANSPORT_API M_CONST_FUNC size_t get_Device_lastCommandSenseData_length(void) M_UNSEQUENCED;
 
-    //-----------------------------------------------------------------------------
-    //
-    //  get_Device_OS_Info_Last_Error(tDevice* device)
-    //
-    //! \brief  Returns OS Info Last Error in tDevice.
-    //
-    //  Entry:
-    //!   \param[in] device = pointer to the device struct.
-    //
-    //  Exit:
-    //!   \return uint32_t error value
-    //
-    //-----------------------------------------------------------------------------
+    //! \brief Returns the last error value recorded from issuing IO/system calls
+    //! using this device handle.
+    //! \returns system error value as a uint32. May require conversion to native system type before it can be passed to
+    //! translation functions for the error value.
     M_PARAM_RO(1)
     M_NODISCARD OPENSEA_TRANSPORT_API M_PURE_FUNC uint32_t
     get_Device_OS_Info_Last_Error(const tDevice* M_NONNULL device) M_REPRODUCIBLE;
 
-    //-----------------------------------------------------------------------------
-    //
-    //  set_Device_Verbosity_Level(int32_t verbosity, tDevice* device)
-    //
-    //! \brief  Sets the verbosity level in the tDevice struct.
+    //! \brief Sets the verbosity level in the tDevice struct.
+    //! \param[in] verbosity The verbose level to set. Must be one of
     //!     VERBOSITY_QUIET = 0
     //!     VERBOSITY_DEFAULT = 1
     //!     VERBOSITY_COMMAND_NAMES = 2
     //!     VERBOSITY_COMMAND_VERBOSE = 3
     //!     VERBOSITY_BUFFERS = 4
-    //
-    //  Entry:
-    //!   \param[in] verbosity = integer with verbosity level
-    //!   \param[in] device = pointer to the device struct.
-    //
-    //  Exit:
-    //!   \return int32_t non zero value if error
-    //
-    //-----------------------------------------------------------------------------
+    //! \param[in] device = pointer to the device struct.
+    //! \return int32_t non zero value if error
     M_PARAM_RW(2)
     M_NODISCARD OPENSEA_TRANSPORT_API int32_t set_Device_Verbosity_Level(int32_t verbosity, tDevice* M_NONNULL device);
 
-    //! \fn eVerbosityLevels set_tDevice_Verbosity(tDevice *M_NONNULL device, eVerbosityLevels verbosity)
     //! \brief Sets the verbosity level in the tDevice struct using the eVerbosityLevels enum.
     //! \details This function takes an already created tDevice and modifies the current verbosity level to the one
     //! specified. The previously set verbosity level is returned when this is changed. If attempting to set a level
     //! higher than the maximum value of the enum, then the highest supported level will be set. Same applies for
     //! attempting to set a level lower than the lowest value allowed by the enum.
-    //! \param device Pointer to the tDevice struct. Must not be null.
-    //! \param verbosity The verbosity level to set, specified as an eVerbosityLevels enum.
+    //! \param[in] device Pointer to the tDevice struct. Must not be null.
+    //! \param[in] verbosity The verbosity level to set, specified as an eVerbosityLevels enum.
     //! \return Previously set verbosity level. Can be stored to return to this level again later as needed.
     M_PARAM_RW(1)
     OPENSEA_TRANSPORT_API eVerbosityLevels set_tDevice_Verbosity(tDevice* M_NONNULL device, eVerbosityLevels verbosity);
 
+    //! \brief Returns the current verbosity level set for the device
+    //! \param[in] device Pointer to the tDevice structure
+    //! \returns eVerbosityLevels for the current verbose level.
     M_PARAM_RO(1)
     M_NODISCARD OPENSEA_TRANSPORT_API eVerbosityLevels get_Device_Verbosity(const tDevice* M_NONNULL device);
 
-    //-----------------------------------------------------------------------------
-    //
-    //  get_Device_os_info_scsiAddress_host(tDevice* device)
-    //
     //! \brief  Returns os_info scsiAddress host in tDevice.
-    //
-    //  Entry:
-    //!   \param[in] device = pointer to the device struct.
-    //
-    //  Exit:
-    //!   \return uint8_t os_info scsiAddress host in device struct.
-    //
-    //-----------------------------------------------------------------------------
+    //! \param[in] device = pointer to the device struct.
+    //! \return uint8_t os_info scsiAddress host in device struct.
     M_PARAM_RO(1)
     M_NODISCARD OPENSEA_TRANSPORT_API M_PURE_FUNC uint8_t
     get_Device_os_info_scsiAddress_host(const tDevice* M_NONNULL device) M_REPRODUCIBLE;
 
-    //-----------------------------------------------------------------------------
-    //
-    //  get_Device_os_info_scsiAddress_host(tDevice* device)
-    //
     //! \brief  Returns os_info scsiAddress channel in tDevice.
-    //
-    //  Entry:
-    //!   \param[in] device = pointer to the device struct.
-    //
-    //  Exit:
-    //!   \return uint8_t os_info scsiAddress channel in device struct.
-    //
-    //-----------------------------------------------------------------------------
+    //! \param[in] device = pointer to the device struct.
+    //! \return uint8_t os_info scsiAddress channel in device struct.
     M_PARAM_RO(1)
     M_NODISCARD OPENSEA_TRANSPORT_API M_PURE_FUNC uint8_t
     get_Device_os_info_scsiAddress_channel(const tDevice* M_NONNULL device) M_REPRODUCIBLE;
 
-    //-----------------------------------------------------------------------------
-    //
-    //  get_Device_os_info_scsiAddress_host(tDevice* device)
-    //
     //! \brief  Returns os_info scsiAddress target in tDevice.
-    //
-    //  Entry:
-    //!   \param[in] device = pointer to the device struct.
-    //
-    //  Exit:
-    //!   \return uint8_t os_info scsiAddress target in device struct.
-    //
-    //-----------------------------------------------------------------------------
+    //! \param[in] device = pointer to the device struct.
+    //! \return uint8_t os_info scsiAddress target in device struct.
     M_PARAM_RO(1)
     M_NODISCARD OPENSEA_TRANSPORT_API M_PURE_FUNC uint8_t
     get_Device_os_info_scsiAddress_target(const tDevice* M_NONNULL device) M_REPRODUCIBLE;
 
-    //-----------------------------------------------------------------------------
-    //
-    //  get_Device_os_info_scsiAddress_host(tDevice* device)
-    //
     //! \brief  Returns os_info scsiAddress lun in tDevice.
-    //
-    //  Entry:
-    //!   \param[in] device = pointer to the device struct.
-    //
-    //  Exit:
-    //!   \return uint8_t os_info scsiAddress lun in device struct.
-    //
-    //-----------------------------------------------------------------------------
+    //! \param[in] device = pointer to the device struct.
+    //! \return uint8_t os_info scsiAddress lun in device struct.
     M_PARAM_RO(1)
     M_NODISCARD OPENSEA_TRANSPORT_API M_PURE_FUNC uint8_t
     get_Device_os_info_scsiAddress_lun(const tDevice* M_NONNULL device) M_REPRODUCIBLE;
 
 #if defined(_DEBUG)
-    // This function is more for debugging than anything else!
+    //! \brief Prints the size of the tDevice structure for debugging purposes.
     void print_tDevice_Size(void);
 #endif //_DEBUG
 
-    //-----------------------------------------------------------------------------
-    //
-    //  print_Low_Level_Info(const tDevice* M_NONNULL device)
-    //
-    //! \brief   Description:  Printfs out useful low-level information from the device structure to the screen
-    //
-    //  Entry:
-    //!   \param[in] device = file descriptor from an opened device
-    //!
-    //  Exit:
-    //
-    //-----------------------------------------------------------------------------
+    //! \brief Prints out useful low-level information from the device structure to the screen
+    //! \param[in] device = file descriptor from an opened device
     M_PARAM_RO(1) OPENSEA_TRANSPORT_API void print_Low_Level_Info(const tDevice* M_NONNULL device);
 
 #if defined(__cplusplus)

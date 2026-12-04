@@ -1287,6 +1287,22 @@ extern "C"
                                                           bool                     lastSegment,
                                                           uint32_t                 timeoutSeconds);
 
+    //! \brief Sends WRITE BUFFER(16), with a 64-bit byte offset and a 32-bit byte length.
+    //! \note The caller must determine whether the device supports the requested mode. First appeared in SPC-7
+    M_PARAM_RO(1)
+    M_NONNULL_IF_NONZERO_PARAM(7, 6)
+    M_PARAM_RO_SIZE(7, 6)
+    OPENSEA_TRANSPORT_API eReturnValues scsi_Write_Buffer_16(const tDevice* M_NONNULL device,
+                                                             eWriteBufferMode         mode,
+                                                             uint8_t                  modeSpecific,
+                                                             uint8_t                  bufferID,
+                                                             uint64_t                 bufferOffset,
+                                                             uint32_t                 parameterListLength,
+                                                             uint8_t* M_NULLABLE      ptrData,
+                                                             bool                     firstSegment,
+                                                             bool                     lastSegment,
+                                                             uint32_t                 timeoutSeconds);
+
     //-----------------------------------------------------------------------------
     //
     //  read_media_serial_number()

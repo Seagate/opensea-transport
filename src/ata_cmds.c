@@ -36,6 +36,8 @@
 #include "scsi_helper_func.h"
 #include "sunplus_legacy_helper.h"
 #include "ti_legacy_helper.h"
+#include "iodata_legacy_helper.h"
+#include "logitec_legacy_helper.h"
 
 OPENSEA_TRANSPORT_API eReturnValues ata_Passthrough_Command(const tDevice* M_NONNULL               device,
                                                             const ataPassthroughCommand* M_NONNULL ataCommandOptions)
@@ -59,7 +61,7 @@ OPENSEA_TRANSPORT_API eReturnValues ata_Passthrough_Command(const tDevice* M_NON
         ret = send_NEC_Legacy_Passthrough_Command(device, M_CONST_CAST(ataPassthroughCommand*, ataCommandOptions));
         break;
     case ATA_PASSTHROUGH_SAT:
-        ret = send_SAT_Passthrough_Command(device, M_CONST_CAST(ataPassthroughCommand*, ataCommandOptions));
+        ret = send_SAT_Passthrough_Command(device, M_CONST_CAST(ataPassthroughCommand*, ataCommandOptions), true);
         break;
     case ATA_PASSTHROUGH_CSMI:
         ret = send_CSMI_Legacy_ATA_Passthrough(device, M_CONST_CAST(ataPassthroughCommand*, ataCommandOptions));
@@ -71,6 +73,12 @@ OPENSEA_TRANSPORT_API eReturnValues ata_Passthrough_Command(const tDevice* M_NON
         break;
     case ATA_PASSTHROUGH_SUNPLUS:
         ret = send_Sunplus_Legacy_Passthrough_Command(device, M_CONST_CAST(ataPassthroughCommand*, ataCommandOptions));
+        break;
+    case ATA_PASSTHROUGH_IO_DATA:
+        ret = send_Iodata_Legacy_Passthrough_Command(device, M_CONST_CAST(ataPassthroughCommand*, ataCommandOptions));
+        break;
+    case ATA_PASSTHROUGH_LOGITEC:
+        ret = send_Logitec_Legacy_Passthrough_Command(device, M_CONST_CAST(ataPassthroughCommand*, ataCommandOptions));
         break;
     default:
         ret = BAD_PARAMETER;
@@ -1035,12 +1043,11 @@ OPENSEA_TRANSPORT_API eReturnValues ata_Download_Microcode(const tDevice* M_NONN
 {
     eReturnValues         ret = UNKNOWN;
     ataPassthroughCommand ataCommandOptions;
-    if (subCommand == ATA_DL_MICROCODE_ACTIVATE)
+    if (blockCount == 0) // non-data shall be used if count and lba low are both 0 (ACS-2)
     {
         ataCommandOptions = create_ata_nondata_cmd(
             device, useDMA ? ATA_DOWNLOAD_MICROCODE_DMA : ATA_DOWNLOAD_MICROCODE_CMD, ATA_CMD_TYPE_TASKFILE, true);
         // Set need RTFRs because this can help us understand if the new microcode activated correctly - TJE
-        ataCommandOptions.tfr.ErrorFeature = C_CAST(uint8_t, subCommand);
     }
     else
     {
@@ -1054,19 +1061,19 @@ OPENSEA_TRANSPORT_API eReturnValues ata_Download_Microcode(const tDevice* M_NONN
             ataCommandOptions = create_ata_pio_out_cmd(device, ATA_DOWNLOAD_MICROCODE_CMD, ATA_CMD_TYPE_TASKFILE,
                                                        M_Byte0(blockCount), pData, dataLen);
         }
-        ataCommandOptions.tfr.ErrorFeature = C_CAST(uint8_t, subCommand);
-        ataCommandOptions.tfr.LbaLow       = M_Byte1(blockCount);
-        ataCommandOptions.tfr.LbaMid       = M_Byte0(bufferOffset);
-        ataCommandOptions.tfr.LbaHi        = M_Byte1(bufferOffset);
-        ataCommandOptions.fwdlFirstSegment = firstSegment;
-        ataCommandOptions.fwdlLastSegment  = lastSegment;
+    }
+    ataCommandOptions.tfr.ErrorFeature = C_CAST(uint8_t, subCommand);
+    ataCommandOptions.tfr.LbaLow       = M_Byte1(blockCount);
+    ataCommandOptions.tfr.LbaMid       = M_Byte0(bufferOffset);
+    ataCommandOptions.tfr.LbaHi        = M_Byte1(bufferOffset);
+    ataCommandOptions.fwdlFirstSegment = firstSegment;
+    ataCommandOptions.fwdlLastSegment  = lastSegment;
 
-        if (ataCommandOptions.tfr.LbaLow > 0)
-        {
-            // change length location to TPSIU so the SATL knows how to calculate the transfer length correctly since it
-            // is no longer just the sector count field.
-            ataCommandOptions.ataCommandLengthLocation = ATA_PT_LEN_TPSIU;
-        }
+    if (ataCommandOptions.tfr.LbaLow > 0)
+    {
+        // change length location to TPSIU so the SATL knows how to calculate the transfer length correctly since it
+        // is no longer just the sector count field.
+        ataCommandOptions.ataCommandLengthLocation = ATA_PT_LEN_TPSIU;
     }
 
     ataCommandOptions.timeout = timeoutSeconds;
