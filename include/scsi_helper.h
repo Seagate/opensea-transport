@@ -888,6 +888,7 @@ extern "C"
         WRITE_AND_VERIFY_32                    = 0x7F,
         WRITE_ATTRIBUTE_CMD                    = 0x8D,
         WRITE_BUFFER_CMD                       = 0x3B,
+        WRITE_BUFFER_16_CMD                    = 0x96,
         WRITE_LONG_10_CMD                      = 0x3F,
         WRITE_LONG_16_CMD                      = 0x9F,
         WRITE_SAME_10_CMD                      = 0x41,

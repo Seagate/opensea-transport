@@ -1688,6 +1688,47 @@ OPENSEA_TRANSPORT_API eReturnValues scsi_Write_Buffer(const tDevice* M_NONNULL d
     return ret;
 }
 
+OPENSEA_TRANSPORT_API eReturnValues scsi_Write_Buffer_16(const tDevice* M_NONNULL device,
+                                                         eWriteBufferMode         mode,
+                                                         uint8_t                  modeSpecific,
+                                                         uint8_t                  bufferID,
+                                                         uint64_t                 bufferOffset,
+                                                         uint32_t                 parameterListLength,
+                                                         uint8_t*                 ptrData,
+                                                         bool                     firstSegment,
+                                                         bool                     lastSegment,
+                                                         uint32_t                 timeoutSeconds)
+{
+    DECLARE_ZERO_INIT_ARRAY(uint8_t, cdb, CDB_LEN_16);
+    const uint32_t timeout = timeoutSeconds == 0 ? DEFAULT_COMMAND_TIMEOUT * 2 : timeoutSeconds;
+    print_tDevice_Verbose_String(device, VERBOSITY_COMMAND_NAMES, "Sending SCSI Write Buffer 16\n");
+
+    cdb[CDB_OPERATION_CODE] = WRITE_BUFFER_16_CMD;
+    cdb[CDB_1] = C_CAST(uint8_t, mode) | C_CAST(uint8_t, (modeSpecific & UINT8_C(0x07)) << 5);
+    cdb[CDB_2] = M_Byte7(bufferOffset);
+    cdb[CDB_3] = M_Byte6(bufferOffset);
+    cdb[CDB_4] = M_Byte5(bufferOffset);
+    cdb[CDB_5] = M_Byte4(bufferOffset);
+    cdb[CDB_6] = M_Byte3(bufferOffset);
+    cdb[CDB_7] = M_Byte2(bufferOffset);
+    cdb[CDB_8] = M_Byte1(bufferOffset);
+    cdb[CDB_9] = M_Byte0(bufferOffset);
+    cdb[CDB_10] = M_Byte3(parameterListLength);
+    cdb[CDB_11] = M_Byte2(parameterListLength);
+    cdb[CDB_12] = M_Byte1(parameterListLength);
+    cdb[CDB_13] = M_Byte0(parameterListLength);
+    cdb[CDB_14] = bufferID;
+    cdb[CDB16_CONTROL] = set_Control_Field(false, false, false);
+
+    const eReturnValues ret =
+        scsi_Send_Cdb_Int(device, cdb, SIZE_OF_STACK_ARRAY(cdb), parameterListLength ? ptrData : M_NULLPTR,
+                          parameterListLength, parameterListLength ? XFER_DATA_OUT : XFER_NO_DATA,
+                          M_CONST_CAST(uint8_t*, device->drive_info.lastCommandSenseData), SPC3_SENSE_LEN,
+                          timeout, firstSegment, lastSegment);
+    print_tDevice_Return_Enum(device, "Write Buffer 16", ret);
+    return ret;
+}
+
 M_PARAM_RW(1)
 static void set_vpd_hacks(tDevice* M_NONNULL device, uint8_t pageCode, bool cmdDt)
 {
