@@ -23,6 +23,7 @@
 #include "string_utils.h"
 #include "type_conversion.h"
 
+#include "adapter_info.h"
 #include "common_public.h"
 #include "csmi_helper_func.h"
 #include "platform_helper.h"
@@ -250,11 +251,11 @@ OPENSEA_TRANSPORT_API void print_Low_Level_Info(const tDevice* M_NONNULL device)
         // TODO: Protection info?
         printf("\t\tSCSI Version: %" PRIu8 "\n", device->drive_info.scsiVersion);
         print_str("\t\t---Passthrough Hacks---\n");
-        if (device->drive_info.passThroughHacks.hacksSetByReportedID)
+        if (has_Reported_ID_Provenance(device))
         {
             print_str("\t\t\tHacks were setup from the reported adapter information\n");
         }
-        if (device->drive_info.passThroughHacks.someHacksSetByOSDiscovery)
+        if (has_OS_Discovery_Provenance(device))
         {
             print_str("\t\t\tSome hacks setup by OS discovery level\n");
         }
@@ -291,6 +292,12 @@ OPENSEA_TRANSPORT_API void print_Low_Level_Info(const tDevice* M_NONNULL device)
         case ATA_PASSTHROUGH_SUNPLUS:
             print_str("ATA Sunplus\n");
             break;
+        case ATA_PASSTHROUGH_IO_DATA:
+            print_str("ATA IO Data (legacy USB CDB; adapter rows retry here after SAT)\n");
+            break;
+        case ATA_PASSTHROUGH_LOGITEC:
+            print_str("ATA Logitec (legacy USB CDB; no adapter rows currently map here)\n");
+            break;
         case ATA_PASSTHROUGH_UNKNOWN:
             print_str("ATA unknown\n");
             break;
@@ -311,6 +318,9 @@ OPENSEA_TRANSPORT_API void print_Low_Level_Info(const tDevice* M_NONNULL device)
             break;
         case NVME_PASSTHROUGH_REALTEK_BASIC:
             print_str("NVMe Realtek Basic\n");
+            break;
+        case NVME_PASSTHROUGH_REALTEK_9220DP:
+            print_str("NVMe Realtek 9220DP (profile stub, unimplemented)\n");
             break;
         case PASSTHROUGH_NONE:
             print_str("None\n");
@@ -398,6 +408,26 @@ OPENSEA_TRANSPORT_API void print_Low_Level_Info(const tDevice* M_NONNULL device)
         if (device->drive_info.passThroughHacks.scsiHacks.writeBufferNoDeferredDownload)
         {
             print_str("\t\t\t\t\tWBND (HBA blocks SCSI write buffer - deferred download modes)\n");
+        }
+        if (device->drive_info.passThroughHacks.scsiHacks.reportLunsMode == REPORT_LUNS_BROKEN)
+        {
+            print_str("\t\t\t\t\tRLB (REPORT LUNS known broken - never issued on this adapter)\n");
+        }
+        if (device->drive_info.passThroughHacks.scsiHacks.reportLunsMode == REPORT_LUNS_WORKS)
+        {
+            print_str("\t\t\t\t\tRLW (REPORT LUNS known to work - issued even through USB/1394 bridges)\n");
+        }
+        if (device->drive_info.passThroughHacks.scsiHacks.syncCacheMode == SYNC_CACHE_10B)
+        {
+            print_str("\t\t\t\t\tSYNC10 (SYNC CACHE must use the 10-byte command on this adapter)\n");
+        }
+        if (device->drive_info.passThroughHacks.scsiHacks.syncCacheMode == SYNC_CACHE_16B)
+        {
+            print_str("\t\t\t\t\tSYNC16 (SYNC CACHE must use the 16-byte command on this adapter)\n");
+        }
+        if (device->drive_info.passThroughHacks.scsiHacks.syncCacheMode == SYNC_CACHE_NONE)
+        {
+            print_str("\t\t\t\t\tNOSYNC (SYNC CACHE is never issued on this adapter)\n");
         }
         // MXFER > 0 means we know a maximum transfer size available
         if (device->drive_info.passThroughHacks.scsiHacks.maxTransferLength > 0)
@@ -551,13 +581,35 @@ OPENSEA_TRANSPORT_API void print_Low_Level_Info(const tDevice* M_NONNULL device)
         {
             print_str("\t\t\t\t\tCHK (SAT check condition bit is always supported)\n");
         }
-        if (device->drive_info.passThroughHacks.ataPTHacks.alwaysUseDMAInsteadOfUDMA)
+        if (device->drive_info.passThroughHacks.ataPTHacks.dmaModeSelection == ATA_DMA_SEL_USE_DMA)
         {
             print_str("\t\t\t\t\tFDMA (SAT dma commands MUST use protocol set to DMA instead of UDMA-in/out)\n");
+        }
+        if (device->drive_info.passThroughHacks.ataPTHacks.dmaModeSelection == ATA_DMA_SEL_USE_UDMA)
+        {
+            print_str("\t\t\t\t\tUDMA (SAT DMA commands will use the UDMA protocol explicitly)\n");
         }
         if (device->drive_info.passThroughHacks.ataPTHacks.dmaNotSupported)
         {
             print_str("\t\t\t\t\tNDMA (No DMA commands are supported on this adapter. Must use PIO only)\n");
+        }
+        if (device->drive_info.passThroughHacks.ataPTHacks.dmaModeSelection == ATA_DMA_SEL_NO_DMA)
+        {
+            print_str(
+                "\t\t\t\t\tNODMA (no DMA passthrough of any kind on this adapter; PIO only, enforced from the "
+                "DMA mode selection)\n");
+        }
+        if (device->drive_info.passThroughHacks.ataPTHacks.fixedSenseFormat == FF_FMT_SAT2_FIXED_FORMAT)
+        {
+            print_str(
+                "\t\t\t\t\tFSAT2 (SAT-2/libata-era fixed-format sense data known. NOP RTFR discovery test is "
+                "skipped and the libata workaround results are applied)\n");
+        }
+        if (device->drive_info.passThroughHacks.ataPTHacks.fixedSenseFormat == FF_FMT_SAT3_LATER_FIXED_FORMAT)
+        {
+            print_str(
+                "\t\t\t\t\tFSAT3 (SAT-3+ compliant fixed-format sense data known. NOP RTFR discovery test is "
+                "skipped and compliant results are applied)\n");
         }
         if (device->drive_info.passThroughHacks.ataPTHacks.partialRTFRs)
         {
@@ -617,7 +669,9 @@ OPENSEA_TRANSPORT_API void print_Low_Level_Info(const tDevice* M_NONNULL device)
         // print out the os_info unique things. This has a lot of ifdefs for the different OSs/configurations so need to
         // watch out for the differences in here
         print_str("\t---OS Info---\n");
-        printf("\t\thandle name: %s\n", get_Device_Handle_Name(device));
+        // get_Device_Handle_Name is M_NULLABLE on some OS paths, so guard the %s with a fallback
+        printf("\t\thandle name: %s\n",
+               get_Device_Handle_Name(device) ? get_Device_Handle_Name(device) : "(name unavailable)");
         printf("\t\tfriendly name: %s\n", get_Device_Handle_Friendly_Name(device));
         printf("\t\tminimum memory alignment: %zu\n", get_Device_IO_Minimum_Alignment(device));
 #if defined(UEFI_C_SOURCE)
@@ -1308,19 +1362,19 @@ OPENSEA_TRANSPORT_API void get_Device_Strings_For_Display(const tDevice* M_NONNU
                                                           const char* M_NONNULL* M_NONNULL serialString,
                                                           const char* M_NONNULL* M_NONNULL fwString)
 {
-    *modelString  = device->drive_info.product_identification;
-    *serialString = device->drive_info.serialNumber;
-    *fwString     = device->drive_info.product_revision;
-    if (device->drive_info.bridge_info.isValid && device->drive_info.bridge_info.childDriveMN[0] != '\0')
+    *modelString  = return_Device_Product_ID(device);
+    *serialString = return_Device_Serial_Number(device);
+    *fwString     = return_Device_Product_Revision(device);
+    if (device->drive_info.bridge_info.isValid && return_Device_Child_Product_ID(device)[0] != '\0')
     {
-        *modelString = device->drive_info.bridge_info.childDriveMN;
-        if (device->drive_info.bridge_info.childDriveSN[0] != '\0')
+        *modelString = return_Device_Child_Product_ID(device);
+        if (return_Device_Child_Serial_Number(device)[0] != '\0')
         {
-            *serialString = device->drive_info.bridge_info.childDriveSN;
+            *serialString = return_Device_Child_Serial_Number(device);
         }
-        if (device->drive_info.bridge_info.childDriveFW[0] != '\0')
+        if (return_Device_Child_Product_Revision(device)[0] != '\0')
         {
-            *fwString = device->drive_info.bridge_info.childDriveFW;
+            *fwString = return_Device_Child_Product_Revision(device);
         }
     }
 }
@@ -1472,6 +1526,7 @@ OPENSEA_TRANSPORT_API eReturnValues get_Devs_For_Scan_And_Print(unsigned int    
                             }
                             safe_free(&genName);
                             safe_free(&blockName);
+                            safe_free(&bsgHandle);
                         }
                         else if ((flags & SD_HANDLES) > 0)
                         {
@@ -1491,6 +1546,7 @@ OPENSEA_TRANSPORT_API eReturnValues get_Devs_For_Scan_And_Print(unsigned int    
                             }
                             safe_free(&genName);
                             safe_free(&blockName);
+                            safe_free(&bsgHandle);
                         }
 #endif
 
@@ -1669,38 +1725,22 @@ static void set_IEEE_OUI(uint32_t* ieeeOUI, const tDevice* device, bool USBchild
 
 M_PARAM_RO(1)
 M_NULL_TERM_STRING(1)
+M_NODISCARD
 OPENSEA_TRANSPORT_API bool is_Maxtor_String(const char* M_NONNULL string)
 {
     bool   isMaxtor  = false;
-    size_t maxtorLen = safe_strlen("MAXTOR");
-    size_t stringLen = safe_strlen(string);
-    if (stringLen > 0)
+    if (string && safe_strlen(string) > 0)
     {
-        char* localString = M_REINTERPRET_CAST(char*, safe_calloc(stringLen + 1, sizeof(char)));
-        if (localString == M_NULLPTR)
-        {
-            perror("calloc failure");
-            return false;
-        }
-        if (0 != safe_strcpy(localString, stringLen + 1, string))
-            M_UNLIKELY
-            {
-                perror("Error copying string");
-                safe_free(&localString);
-                return false;
-            }
-        localString[stringLen] = '\0';
-        convert_String_To_Upper_Case(localString);
-        if (safe_strlen(localString) >= maxtorLen && strncmp(localString, "MAXTOR", maxtorLen) == 0)
+        if (strncasecmp(string, "MAXTOR", safe_strlen("MAXTOR")) == 0)
         {
             isMaxtor = true;
         }
-        safe_free(&localString);
     }
     return isMaxtor;
 }
 
 M_PARAM_RO(1)
+M_NODISCARD
 OPENSEA_TRANSPORT_API bool is_Maxtor(const tDevice* M_NONNULL device, bool USBchildDrive)
 {
     bool     isMaxtor = false;
@@ -1729,17 +1769,17 @@ OPENSEA_TRANSPORT_API bool is_Maxtor(const tDevice* M_NONNULL device, bool USBch
         if (get_Device_InterfaceType(device) == USB_INTERFACE ||
             (get_Device_InterfaceType(device) == SCSI_INTERFACE && get_Device_DriveType(device) != ATA_DRIVE))
         {
-            isMaxtor = is_Maxtor_String(device->drive_info.T10_vendor_ident);
+            isMaxtor = is_Maxtor_String(return_Device_Vendor_ID(device));
         }
         // if still false (ata drive should be), then check the model number
         if (!isMaxtor)
         {
-            isMaxtor = is_Maxtor_String(device->drive_info.product_identification);
+            isMaxtor = is_Maxtor_String(return_Device_Product_ID(device));
             // if after a model number check, the result is still false and it's USB, we need to check the child drive
             // information just to be certain
             if (!isMaxtor && get_Device_InterfaceType(device) == USB_INTERFACE)
             {
-                isMaxtor = is_Maxtor_String(device->drive_info.bridge_info.childDriveMN);
+                isMaxtor = is_Maxtor_String(return_Device_Child_Product_ID(device));
             }
         }
     }
@@ -1747,65 +1787,35 @@ OPENSEA_TRANSPORT_API bool is_Maxtor(const tDevice* M_NONNULL device, bool USBch
 }
 
 M_PARAM_RO(1)
+M_NODISCARD
 OPENSEA_TRANSPORT_API bool is_Seagate_VendorID(const tDevice* M_NONNULL device)
 {
     bool   isSeagate  = false;
-    size_t seagateLen = safe_strlen("SEAGATE");
-    size_t stringLen  = safe_strlen(device->drive_info.T10_vendor_ident);
-    if (stringLen > 0)
+    if (strncasecmp(return_Device_Vendor_ID(device), "SEAGATE", safe_strlen("SEAGATE")) == 0)
     {
-        char* localString = M_REINTERPRET_CAST(char*, safe_calloc(stringLen + 1, sizeof(char)));
-        if (localString == M_NULLPTR)
-        {
-            perror("calloc failure");
-            return false;
-        }
-        if (0 != safe_strcpy(localString, stringLen + 1, device->drive_info.T10_vendor_ident))
-            M_UNLIKELY
-            {
-                perror("Error copying vendor identification for checking vendor");
-            }
-        localString[stringLen] = '\0';
-        convert_String_To_Upper_Case(localString);
-        if (safe_strlen(localString) >= seagateLen && strncmp(localString, "SEAGATE", seagateLen) == 0)
-        {
-            isSeagate = true;
-        }
-        safe_free(&localString);
+        isSeagate = true;
     }
     return isSeagate;
 }
 
+M_PARAM_RO(1)
+M_NODISCARD
+M_NULL_TERM_STRING(1)
 OPENSEA_TRANSPORT_API bool is_Seagate_MN(const char* M_NONNULL string)
 {
     bool   isSeagate  = false;
-    size_t seagateLen = safe_strlen("ST");
-    size_t stringLen  = safe_strlen(string);
-    if (stringLen > 0)
+    if (string != M_NULLPTR && safe_strlen(string) > 0)
     {
-        char* localString = M_REINTERPRET_CAST(char*, safe_calloc(stringLen + 1, sizeof(char)));
-        if (localString == M_NULLPTR)
-        {
-            perror("calloc failure");
-            return false;
-        }
-        if (0 != safe_strcpy(localString, stringLen + 1, string))
-            M_UNLIKELY
-            {
-                perror("Error copying string to check");
-            }
-        localString[stringLen] = '\0';
-        // convert_String_To_Upper_Case(localString);//Removing uppercase converstion, thus making this a case sensitive
-        // comparison to fix issues with other non-Seagate products being detected as Seagate.
-        if (safe_strlen(localString) >= seagateLen && strncmp(localString, "ST", seagateLen) == 0)
+        if (strncmp(string, "ST", safe_strlen("ST")) == 0)
         {
             isSeagate = true;
         }
-        safe_free(&localString);
     }
     return isSeagate;
 }
 
+M_PARAM_RO(1)
+M_NODISCARD
 OPENSEA_TRANSPORT_API bool is_Seagate(const tDevice* M_NONNULL device, bool USBchildDrive)
 {
     bool     isSeagate = false;
@@ -1861,18 +1871,21 @@ OPENSEA_TRANSPORT_API bool is_Seagate(const tDevice* M_NONNULL device, bool USBc
         // if still false (ata drive should be), then check the model number
         if (!isSeagate)
         {
-            isSeagate = is_Seagate_MN(device->drive_info.product_identification);
+            isSeagate = is_Seagate_MN(return_Device_Product_ID(device));
             // if after a model number check, the result is still false and it's USB, we need to check the child drive
             // information just to be certain
             if (!isSeagate && get_Device_InterfaceType(device) == USB_INTERFACE)
             {
-                isSeagate = is_Seagate_MN(device->drive_info.bridge_info.childDriveMN);
+                isSeagate = is_Seagate_MN(return_Device_Child_Product_ID(device));
             }
         }
     }
     return isSeagate;
 }
 
+M_PARAM_RO(1)
+M_NODISCARD
+M_NULL_TERM_STRING(1)
 OPENSEA_TRANSPORT_API bool is_Conner_Model_Number(const char* M_NONNULL mn)
 {
     bool isConner = false;
@@ -1885,34 +1898,20 @@ OPENSEA_TRANSPORT_API bool is_Conner_Model_Number(const char* M_NONNULL mn)
     return isConner;
 }
 
+M_PARAM_RO(1)
+M_NODISCARD
 OPENSEA_TRANSPORT_API bool is_Conner_VendorID(const tDevice* M_NONNULL device)
 {
     bool   isConner  = false;
-    size_t connerLen = safe_strlen("CONNER");
-    size_t stringLen = safe_strlen(device->drive_info.T10_vendor_ident);
-    if (stringLen > 0)
+    if (strncmp(return_Device_Vendor_ID(device), "CONNER", safe_strlen("CONNER")) == 0)
     {
-        char* localString = M_REINTERPRET_CAST(char*, safe_calloc(stringLen + 1, sizeof(char)));
-        if (localString == M_NULLPTR)
-        {
-            perror("calloc failure");
-            return false;
-        }
-        if (0 != safe_strcpy(localString, stringLen + 1, device->drive_info.T10_vendor_ident))
-            M_UNLIKELY
-            {
-                perror("Error copying vendor identification for checking vendor");
-            }
-        localString[stringLen] = '\0';
-        if (safe_strlen(localString) >= connerLen && strncmp(localString, "CONNER", connerLen) == 0)
-        {
-            isConner = true;
-        }
-        safe_free(&localString);
+        isConner = true;
     }
     return isConner;
 }
 
+M_PARAM_RO(1)
+M_NODISCARD
 OPENSEA_TRANSPORT_API bool is_Connor(const tDevice* M_NONNULL device, bool USBchildDrive)
 {
     if (get_Device_DriveType(device) == SCSI_DRIVE)
@@ -1923,171 +1922,96 @@ OPENSEA_TRANSPORT_API bool is_Connor(const tDevice* M_NONNULL device, bool USBch
     {
         if (USBchildDrive)
         {
-            return is_Conner_Model_Number(device->drive_info.bridge_info.childDriveMN);
+            return is_Conner_Model_Number(return_Device_Child_Product_ID(device));
         }
         else
         {
-            bool result = is_Conner_Model_Number(device->drive_info.product_identification);
+            bool result = is_Conner_Model_Number(return_Device_Product_ID(device));
             if (!result && get_Device_InterfaceType(device) == USB_INTERFACE && !USBchildDrive)
             {
-                return is_Conner_Model_Number(device->drive_info.bridge_info.childDriveMN);
+                return is_Conner_Model_Number(return_Device_Child_Product_ID(device));
             }
             return result;
         }
     }
 }
 
+M_PARAM_RO(1)
+M_NODISCARD
 OPENSEA_TRANSPORT_API bool is_CDC_VendorID(const tDevice* M_NONNULL device)
 {
     bool isCDC = false;
-    if (get_bit_range_uint8(device->drive_info.scsiVpdData.inquiryData[0], 4, 0) == 0)
+    if (get_bit_range_uint8(device->drive_info.scsiVpdData.inquiryData[0], 4, 0) == 0) // SCSI device type
     {
-        size_t cdcLen    = safe_strlen("CDC");
-        size_t stringLen = safe_strlen(device->drive_info.T10_vendor_ident);
-        if (stringLen > 0)
+        if (strncmp(return_Device_Vendor_ID(device), "CDC", safe_strlen("CDC")) == 0)
         {
-            char* localString = M_REINTERPRET_CAST(char*, safe_calloc(stringLen + 1, sizeof(char)));
-            if (localString == M_NULLPTR)
-            {
-                perror("calloc failure");
-                return false;
-            }
-            if (0 != safe_strcpy(localString, stringLen + 1, device->drive_info.T10_vendor_ident))
-                M_UNLIKELY
-                {
-                    perror("Error copying vendor identification for checking vendor");
-                }
-            localString[stringLen] = '\0';
-            if (safe_strlen(localString) >= cdcLen && strncmp(localString, "CDC", cdcLen) == 0)
-            {
-                isCDC = true;
-            }
-            safe_free(&localString);
+            isCDC = true;
         }
     }
     return isCDC;
 }
 
+M_PARAM_RO(1)
+M_NODISCARD
 OPENSEA_TRANSPORT_API bool is_DEC_VendorID(const tDevice* M_NONNULL device)
 {
     bool isDEC = false;
     if (get_bit_range_uint8(device->drive_info.scsiVpdData.inquiryData[0], 4, 0) == 0)
     {
-        size_t cdcLen    = safe_strlen("DEC");
-        size_t stringLen = safe_strlen(device->drive_info.T10_vendor_ident);
-        if (stringLen > 0)
+        if (strncmp(return_Device_Vendor_ID(device), "DEC", safe_strlen("DEC")) == 0)
         {
-            char* localString = M_REINTERPRET_CAST(char*, safe_calloc(stringLen + 1, sizeof(char)));
-            if (localString == M_NULLPTR)
-            {
-                perror("calloc failure");
-                return false;
-            }
-            if (0 != safe_strcpy(localString, stringLen + 1, device->drive_info.T10_vendor_ident))
-                M_UNLIKELY
-                {
-                    perror("Error copying vendor identification for checking vendor");
-                }
-            localString[stringLen] = '\0';
-            if (safe_strlen(localString) >= cdcLen && strncmp(localString, "DEC", cdcLen) == 0)
-            {
-                isDEC = true;
-            }
-            safe_free(&localString);
+            isDEC = true;
         }
     }
     return isDEC;
 }
 
+M_PARAM_RO(1)
+M_NODISCARD
 OPENSEA_TRANSPORT_API bool is_MiniScribe_VendorID(const tDevice* M_NONNULL device)
 {
     bool   isMiniscribe  = false;
-    size_t miniscribeLen = safe_strlen("MINSCRIB");
-    size_t stringLen     = safe_strlen(device->drive_info.T10_vendor_ident);
-    if (stringLen > 0)
+    if (strncmp(return_Device_Vendor_ID(device), "MINSCRIB", safe_strlen("MINSCRIB")) == 0)
     {
-        char* localString = M_REINTERPRET_CAST(char*, safe_calloc(stringLen + 1, sizeof(char)));
-        if (localString == M_NULLPTR)
-        {
-            perror("calloc failure");
-            return false;
-        }
-        if (0 != safe_strcpy(localString, stringLen + 1, device->drive_info.T10_vendor_ident))
-            M_UNLIKELY
-            {
-                perror("Error copying vendor identification for checking vendor");
-            }
-        localString[stringLen] = '\0';
-        if (safe_strlen(localString) >= miniscribeLen && strncmp(localString, "MINSCRIB", miniscribeLen) == 0)
-        {
-            isMiniscribe = true;
-        }
-        safe_free(&localString);
+        isMiniscribe = true;
     }
     return isMiniscribe;
 }
 
+M_PARAM_RO(1)
+M_NODISCARD
 OPENSEA_TRANSPORT_API bool is_Quantum_VendorID(const tDevice* M_NONNULL device)
 {
     bool isQuantum = false;
     if (get_bit_range_uint8(device->drive_info.scsiVpdData.inquiryData[0], 4, 0) ==
         0) // must be direct access block device for HDD
     {
-        size_t quantumLen = safe_strlen("QUANTUM");
-        size_t stringLen  = safe_strlen(device->drive_info.T10_vendor_ident);
-        if (stringLen > 0)
-        {
-            char* localString = M_REINTERPRET_CAST(char*, safe_calloc(stringLen + 1, sizeof(char)));
-            if (localString == M_NULLPTR)
-            {
-                perror("calloc failure");
-                return false;
-            }
-            if (0 != safe_strcpy(localString, stringLen + 1, device->drive_info.T10_vendor_ident))
-                M_UNLIKELY
-                {
-                    perror("Error copying vendor identification for checking vendor");
-                }
-            localString[stringLen] = '\0';
-            if (safe_strlen(localString) >= quantumLen && strncmp(localString, "QUANTUM", quantumLen) == 0)
-            {
-                isQuantum = true;
-            }
-            safe_free(&localString);
-        }
-    }
-    return isQuantum;
-}
-
-OPENSEA_TRANSPORT_API bool is_Quantum_Model_Number(const char* M_NONNULL string)
-{
-    bool   isQuantum  = false;
-    size_t quantumLen = safe_strlen("Quantum");
-    size_t stringLen  = safe_strlen(string);
-    if (stringLen > 0)
-    {
-        char* localString = M_REINTERPRET_CAST(char*, safe_calloc(stringLen + 1, sizeof(char)));
-        if (localString == M_NULLPTR)
-        {
-            perror("calloc failure");
-            return false;
-        }
-        if (0 != safe_strcpy(localString, stringLen + 1, string))
-            M_UNLIKELY
-            {
-                perror("Error copying string to check");
-            }
-        localString[stringLen] = '\0';
-        if (safe_strlen(localString) >= quantumLen &&
-            (strncmp(localString, "Quantum", quantumLen) == 0 || strncmp(localString, "QUANTUM", quantumLen) == 0))
+        if (strncmp(return_Device_Vendor_ID(device), "QUANTUM", safe_strlen("QUANTUM")) == 0)
         {
             isQuantum = true;
         }
-        safe_free(&localString);
     }
     return isQuantum;
 }
 
+M_PARAM_RO(1)
+M_NODISCARD
+M_NULL_TERM_STRING(1)
+OPENSEA_TRANSPORT_API bool is_Quantum_Model_Number(const char* M_NONNULL string)
+{
+    bool   isQuantum  = false;
+    if (string != M_NULLPTR && safe_strlen(string) > 0)
+    {
+        if (strncasecmp(string, "Quantum", safe_strlen("Quantum")) == 0)
+        {
+            isQuantum = true;
+        }
+    }
+    return isQuantum;
+}
+
+M_PARAM_RO(1)
+M_NODISCARD
 OPENSEA_TRANSPORT_API bool is_Quantum(const tDevice* M_NONNULL device, bool USBchildDrive)
 {
     if (get_Device_DriveType(device) == SCSI_DRIVE)
@@ -2098,7 +2022,7 @@ OPENSEA_TRANSPORT_API bool is_Quantum(const tDevice* M_NONNULL device, bool USBc
     {
         if (USBchildDrive)
         {
-            return is_Quantum_Model_Number(device->drive_info.bridge_info.childDriveMN);
+            return is_Quantum_Model_Number(return_Device_Child_Product_ID(device));
         }
         else
         {
@@ -2106,90 +2030,58 @@ OPENSEA_TRANSPORT_API bool is_Quantum(const tDevice* M_NONNULL device, bool USBc
             if (get_bit_range_uint8(device->drive_info.scsiVpdData.inquiryData[0], 4, 0) ==
                 0) // must be direct access block device for HDD
             {
-                result = is_Quantum_Model_Number(device->drive_info.product_identification);
+                result = is_Quantum_Model_Number(return_Device_Product_ID(device));
             }
             if (!result && get_Device_InterfaceType(device) == USB_INTERFACE && !USBchildDrive)
             {
-                return is_Quantum_Model_Number(device->drive_info.bridge_info.childDriveMN);
+                return is_Quantum_Model_Number(return_Device_Child_Product_ID(device));
             }
             return result;
         }
     }
 }
 
+M_PARAM_RO(1)
+M_NODISCARD
 OPENSEA_TRANSPORT_API bool is_PrarieTek_VendorID(const tDevice* M_NONNULL device)
 {
     bool isPrarieTek = false;
     if (get_bit_range_uint8(device->drive_info.scsiVpdData.inquiryData[0], 4, 0) ==
         0) // must be direct access block device for HDD
     {
-        size_t prarieTekLen = safe_strlen("PRAIRIE");
-        size_t stringLen    = safe_strlen(device->drive_info.T10_vendor_ident);
-        if (stringLen > 0)
+        if (strncmp(return_Device_Vendor_ID(device), "PRAIRIE", safe_strlen("PRAIRIE")) == 0)
         {
-            char* localString = M_REINTERPRET_CAST(char*, safe_calloc(stringLen + 1, sizeof(char)));
-            if (localString == M_NULLPTR)
-            {
-                perror("calloc failure");
-                return false;
-            }
-            if (0 != safe_strcpy(localString, stringLen + 1, device->drive_info.T10_vendor_ident))
-                M_UNLIKELY
-                {
-                    perror("Error copying vendor identification for checking vendor");
-                }
-            localString[stringLen] = '\0';
-            if (safe_strlen(localString) >= prarieTekLen && strncmp(localString, "PRAIRIE", prarieTekLen) == 0)
-            {
-                isPrarieTek = true;
-            }
-            safe_free(&localString);
+            isPrarieTek = true;
         }
     }
     return isPrarieTek;
 }
 
 M_PARAM_RO(1)
+M_NODISCARD
 OPENSEA_TRANSPORT_API bool is_LaCie(const tDevice* M_NONNULL device)
 {
     bool isLaCie = false;
     if ((get_Device_InterfaceType(device) == NVME_INTERFACE) &&
         (device->drive_info.adapter_info.vendorID == LACIE_VENDOR_ID))
     {
-        return true;
+        isLaCie = true;
     }
     else
     {
         // LaCie drives do not have a IEEE OUI, so the only way we know it's LaCie is to check the VendorID field
         // reported by the device
-        size_t lacieLen  = safe_strlen("LACIE");
-        size_t stringLen = safe_strlen(device->drive_info.T10_vendor_ident);
-        if (stringLen > 0)
+        if (strncasecmp(return_Device_Vendor_ID(device), "LACIE", safe_strlen("LACIE")) == 0)
         {
-            char* vendorID = M_REINTERPRET_CAST(char*, safe_calloc(stringLen + 1, sizeof(char)));
-            if (vendorID == M_NULLPTR)
-            {
-                perror("calloc failure");
-                return MEMORY_FAILURE;
-            }
-            if (0 != safe_strcpy(vendorID, stringLen + 1, device->drive_info.T10_vendor_ident))
-            {
-                perror("Error copying vendor identification for checking LaCie");
-            }
-            vendorID[stringLen] = '\0';
-            convert_String_To_Upper_Case(vendorID);
-            if (safe_strlen(vendorID) >= lacieLen && strncmp(vendorID, "LACIE", lacieLen) == 0)
-            {
-                isLaCie = true;
-            }
-            safe_free(&vendorID);
+            isLaCie = true;
         }
     }
     return isLaCie;
 }
 
 // USB, firewire, thunderbolt, etc
-OPENSEA_TRANSPORT_API void seagate_External_SN_Cleanup(char** M_NONNULL sn, size_t snlen)
+M_PARAM_RW(1)
+OPENSEA_TRANSPORT_API void seagate_External_SN_Cleanup(char* M_NONNULL* M_NONNULL sn, size_t snlen)
 {
     if (sn != M_NULLPTR && *sn != M_NULLPTR)
     {
@@ -2328,31 +2220,15 @@ OPENSEA_TRANSPORT_API void seagate_External_SN_Cleanup(char** M_NONNULL sn, size
     }
 }
 
+M_PARAM_RO(1)
+M_NODISCARD
+M_NULL_TERM_STRING(1)
 OPENSEA_TRANSPORT_API bool is_Samsung_String(const char* M_NONNULL string)
 {
     bool   isSamsung  = false;
-    size_t samsungLen = safe_strlen("SAMSUNG");
-    size_t stringLen  = safe_strlen(string);
-    if (stringLen > 0)
+    if (strncasecmp(string, "SAMSUNG", safe_strlen("SAMSUNG")) == 0)
     {
-        char* localString = M_REINTERPRET_CAST(char*, safe_calloc(stringLen + 1, sizeof(char)));
-        if (localString == M_NULLPTR)
-        {
-            perror("calloc failure");
-            return false;
-        }
-        if (0 != safe_strcpy(localString, stringLen + 1, string))
-            M_UNLIKELY
-            {
-                perror("Error copying string to check");
-            }
-        localString[stringLen] = '\0';
-        convert_String_To_Upper_Case(localString);
-        if (safe_strlen(localString) >= samsungLen && strncmp(localString, "SAMSUNG", samsungLen) == 0)
-        {
-            isSamsung = true;
-        }
-        safe_free(&localString);
+        isSamsung = true;
     }
     return isSamsung;
 }
@@ -2395,23 +2271,25 @@ OPENSEA_TRANSPORT_API bool is_Samsung_HDD(const tDevice* M_NONNULL device, bool 
         if (get_Device_InterfaceType(device) == USB_INTERFACE ||
             (get_Device_InterfaceType(device) == SCSI_INTERFACE && get_Device_DriveType(device) != ATA_DRIVE))
         {
-            isSamsung = is_Samsung_String(device->drive_info.T10_vendor_ident);
+            isSamsung = is_Samsung_String(return_Device_Vendor_ID(device));
         }
         // if still false (ata drive should be), then check the model number
         if (!isSamsung)
         {
-            isSamsung = is_Samsung_String(device->drive_info.product_identification);
+            isSamsung = is_Samsung_String(return_Device_Product_ID(device));
             // if after a model number check, the result is still false and it's USB, we need to check the child drive
             // information just to be certain
             if (!isSamsung && get_Device_InterfaceType(device) == USB_INTERFACE)
             {
-                isSamsung = is_Samsung_String(device->drive_info.bridge_info.childDriveMN);
+                isSamsung = is_Samsung_String(return_Device_Child_Product_ID(device));
             }
         }
     }
     return isSamsung;
 }
 
+M_PARAM_RO(1)
+M_NODISCARD
 OPENSEA_TRANSPORT_API bool is_Seagate_Model_Vendor_A(const tDevice* M_NONNULL device)
 {
     bool isSeagateVendorA = false;
@@ -2420,9 +2298,9 @@ OPENSEA_TRANSPORT_API bool is_Seagate_Model_Vendor_A(const tDevice* M_NONNULL de
         const char* vendorAModel1 = "S650DC";
         const char* vendorAModel2 = "S630DC";
         const char* vendorAModel3 = "S610DC";
-        if (strncmp(vendorAModel1, device->drive_info.product_identification, safe_strlen(vendorAModel1)) == 0 ||
-            strncmp(vendorAModel2, device->drive_info.product_identification, safe_strlen(vendorAModel2)) == 0 ||
-            strncmp(vendorAModel3, device->drive_info.product_identification, safe_strlen(vendorAModel3)) == 0)
+        if (strncmp(vendorAModel1, return_Device_Product_ID(device), safe_strlen(vendorAModel1)) == 0 ||
+            strncmp(vendorAModel2, return_Device_Product_ID(device), safe_strlen(vendorAModel2)) == 0 ||
+            strncmp(vendorAModel3, return_Device_Product_ID(device), safe_strlen(vendorAModel3)) == 0)
         {
             isSeagateVendorA = true;
         }
@@ -2430,6 +2308,8 @@ OPENSEA_TRANSPORT_API bool is_Seagate_Model_Vendor_A(const tDevice* M_NONNULL de
     return isSeagateVendorA;
 }
 
+M_PARAM_RO(1)
+M_NODISCARD
 OPENSEA_TRANSPORT_API bool is_Vendor_A(const tDevice* M_NONNULL device, bool USBchildDrive)
 {
     bool     isVendorA = false;
@@ -2461,29 +2341,31 @@ OPENSEA_TRANSPORT_API bool is_Vendor_A(const tDevice* M_NONNULL device, bool USB
         // if (get_Device_InterfaceType(device) == USB_INTERFACE || (get_Device_InterfaceType(device)==
         // SCSI_INTERFACE && get_Device_DriveType(device) != ATA_DRIVE))
         //{
-        //     isVendorA = is_Vendor_A_String(device->drive_info.T10_vendor_ident);
+        //     isVendorA = is_Vendor_A_String(return_Device_Vendor_ID(device));
         // }
         // if still false (ata drive should be), then check the model number
         // if (!isVendorA)
         //{
-        //    isVendorA = is_Vendor_A_String(device->drive_info.product_identification);
+        //    isVendorA = is_Vendor_A_String(return_Device_Product_ID(device));
         //     //if after a model number check, the result is still false and it's USB, we need to check the child drive
         //     information just to be certain if (!isVendorA && get_Device_InterfaceType(device) == USB_INTERFACE)
         //     {
-        //         isVendorA = is_Vendor_A_String(device->drive_info.bridge_info.childDriveMN);
+        //         isVendorA = is_Vendor_A_String(return_Device_Child_Product_ID(device));
         //     }
         // }
     }
     return isVendorA;
 }
 
+M_PARAM_RO(1)
+M_NODISCARD
 OPENSEA_TRANSPORT_API eIronwolf_NAS_Drive is_Ironwolf_NAS_Drive(const tDevice* M_NONNULL device, bool USBchildDrive)
 {
     eIronwolf_NAS_Drive isIronWolfNASDrive = NON_IRONWOLF_NAS_DRIVE;
-    const char*         modelNumber        = &device->drive_info.product_identification[0];
+    const char*         modelNumber        = return_Device_Product_ID(device);
     if (USBchildDrive)
     {
-        modelNumber = &device->drive_info.bridge_info.childDriveMN[0];
+        modelNumber = &return_Device_Child_Product_ID(device)[0];
     }
 
     if (safe_strlen(modelNumber))
@@ -2511,13 +2393,15 @@ OPENSEA_TRANSPORT_API eIronwolf_NAS_Drive is_Ironwolf_NAS_Drive(const tDevice* M
     return isIronWolfNASDrive;
 }
 
+M_PARAM_RO(1)
+M_NODISCARD
 OPENSEA_TRANSPORT_API eFirecuda_Drive is_Firecuda_Drive(const tDevice* M_NONNULL device, bool USBchildDrive)
 {
     eFirecuda_Drive isFirecudaDrive = NON_FIRECUDA_DRIVE;
-    const char*     modelNumber     = &device->drive_info.product_identification[0];
+    const char*     modelNumber     = return_Device_Product_ID(device);
     if (USBchildDrive)
     {
-        modelNumber = &device->drive_info.bridge_info.childDriveMN[0];
+        modelNumber = return_Device_Child_Product_ID(device);
     }
 
     if (safe_strlen(modelNumber))
@@ -2544,13 +2428,15 @@ OPENSEA_TRANSPORT_API eFirecuda_Drive is_Firecuda_Drive(const tDevice* M_NONNULL
     return isFirecudaDrive;
 }
 
+M_PARAM_RO(1)
+M_NODISCARD
 OPENSEA_TRANSPORT_API eSkyhawk_Drive is_Skyhawk_Drive(const tDevice* M_NONNULL device, bool USBchildDrive)
 {
     eSkyhawk_Drive isSkyhawkDrive = NON_SKYHAWK_DRIVE;
-    const char*    modelNumber    = &device->drive_info.product_identification[0];
+    const char*    modelNumber    = return_Device_Product_ID(device);
     if (USBchildDrive)
     {
-        modelNumber = &device->drive_info.bridge_info.childDriveMN[0];
+        modelNumber = return_Device_Child_Product_ID(device);
     }
 
     if (safe_strlen(modelNumber))
@@ -2575,13 +2461,15 @@ OPENSEA_TRANSPORT_API eSkyhawk_Drive is_Skyhawk_Drive(const tDevice* M_NONNULL d
     return isSkyhawkDrive;
 }
 
+M_PARAM_RO(1)
+M_NODISCARD
 OPENSEA_TRANSPORT_API bool is_Nytro_Drive(const tDevice* M_NONNULL device, bool USBchildDrive)
 {
     bool        isNytroDrive = false;
-    const char* modelNumber  = &device->drive_info.product_identification[0];
+    const char* modelNumber  = return_Device_Product_ID(device);
     if (USBchildDrive)
     {
-        modelNumber = &device->drive_info.bridge_info.childDriveMN[0];
+        modelNumber = return_Device_Child_Product_ID(device);
     }
 
     if (safe_strlen(modelNumber))
@@ -2608,13 +2496,15 @@ OPENSEA_TRANSPORT_API bool is_Nytro_Drive(const tDevice* M_NONNULL device, bool 
     return isNytroDrive;
 }
 
+M_PARAM_RO(1)
+M_NODISCARD
 OPENSEA_TRANSPORT_API bool is_Exos_Drive(const tDevice* M_NONNULL device, bool USBchildDrive)
 {
     bool        isExosDrive = false;
-    const char* modelNumber = &device->drive_info.product_identification[0];
+    const char* modelNumber = return_Device_Product_ID(device);
     if (USBchildDrive)
     {
-        modelNumber = &device->drive_info.bridge_info.childDriveMN[0];
+        modelNumber = return_Device_Child_Product_ID(device);
     }
 
     if (safe_strlen(modelNumber))
@@ -2636,13 +2526,15 @@ OPENSEA_TRANSPORT_API bool is_Exos_Drive(const tDevice* M_NONNULL device, bool U
     return isExosDrive;
 }
 
+M_PARAM_RO(1)
+M_NODISCARD
 OPENSEA_TRANSPORT_API bool is_Barracuda_Drive(const tDevice* M_NONNULL device, bool USBchildDrive)
 {
     bool        isBarracudaDrive = false;
-    const char* modelNumber      = &device->drive_info.product_identification[0];
+    const char* modelNumber      = return_Device_Product_ID(device);
     if (USBchildDrive)
     {
-        modelNumber = &device->drive_info.bridge_info.childDriveMN[0];
+        modelNumber = return_Device_Child_Product_ID(device);
     }
 
     if (safe_strlen(modelNumber))
@@ -2666,27 +2558,37 @@ OPENSEA_TRANSPORT_API bool is_Barracuda_Drive(const tDevice* M_NONNULL device, b
     return isBarracudaDrive;
 }
 
+M_PARAM_RO(1)
+M_NODISCARD
+M_NULL_TERM_STRING(1)
+static bool is_Seagate_MN_Vendor_B_String(const char* M_NONNULL string)
+{
+    bool isSeagateVendor = false;
+    if (string != M_NULLPTR)
+    {
+        if (strcmp(string, "Nytro100 ZA128CM0001") == 0 ||
+                strcmp(string, "Nytro100 ZA256CM0001") == 0 ||
+                strcmp(string, "Nytro100 ZA512CM0001") == 0)
+        {
+            isSeagateVendor = true;
+        }
+    }
+    return isSeagateVendor;
+}
+
+M_PARAM_RO(1)
+M_NODISCARD
 OPENSEA_TRANSPORT_API bool is_Seagate_Model_Number_Vendor_B(const tDevice* M_NONNULL device, bool USBchildDrive)
 {
     bool isSeagateVendor = false;
     // we need to check the model number for the ones used on the Vendor products
     if (USBchildDrive)
     {
-        if (strcmp(device->drive_info.bridge_info.childDriveMN, "Nytro100 ZA128CM0001") == 0 ||
-            strcmp(device->drive_info.bridge_info.childDriveMN, "Nytro100 ZA256CM0001") == 0 ||
-            strcmp(device->drive_info.bridge_info.childDriveMN, "Nytro100 ZA512CM0001") == 0)
-        {
-            isSeagateVendor = true;
-        }
+        isSeagateVendor = is_Seagate_MN_Vendor_B_String(return_Device_Child_Product_ID(device));
     }
     else
     {
-        if (strcmp(device->drive_info.product_identification, "Nytro100 ZA128CM0001") == 0 ||
-            strcmp(device->drive_info.product_identification, "Nytro100 ZA256CM0001") == 0 ||
-            strcmp(device->drive_info.product_identification, "Nytro100 ZA512CM0001") == 0)
-        {
-            isSeagateVendor = true;
-        }
+        isSeagateVendor = is_Seagate_MN_Vendor_B_String(return_Device_Product_ID(device));
         if (!isSeagateVendor)
         {
             return (is_Seagate_Model_Number_Vendor_B(device, true));
@@ -2695,6 +2597,27 @@ OPENSEA_TRANSPORT_API bool is_Seagate_Model_Number_Vendor_B(const tDevice* M_NON
     return isSeagateVendor;
 }
 
+M_PARAM_RO(1)
+M_NODISCARD
+M_NULL_TERM_STRING(1)
+static bool is_Seagate_MN_Vendor_C_String(const char* M_NONNULL string)
+{
+    bool isSeagateVendor = false;
+    if (string != M_NULLPTR)
+    {
+        if (strcmp(string, "XF1230-1A0240") == 0 ||
+                strcmp(string, "XF1230-1A0480") == 0 ||
+                strcmp(string, "XF1230-1A0960") == 0 ||
+                strcmp(string, "XF1230-1A1920") == 0)
+        {
+            isSeagateVendor = true;
+        }
+    }
+    return isSeagateVendor;
+}
+
+M_PARAM_RO(1)
+M_NODISCARD
 OPENSEA_TRANSPORT_API bool is_Seagate_Model_Number_Vendor_C(const tDevice* M_NONNULL device, bool USBchildDrive)
 {
     bool isSeagateVendor = false;
@@ -2702,24 +2625,12 @@ OPENSEA_TRANSPORT_API bool is_Seagate_Model_Number_Vendor_C(const tDevice* M_NON
     if (USBchildDrive)
     {
         // Enterprise
-        if (strcmp(device->drive_info.bridge_info.childDriveMN, "XF1230-1A0240") == 0 ||
-            strcmp(device->drive_info.bridge_info.childDriveMN, "XF1230-1A0480") == 0 ||
-            strcmp(device->drive_info.bridge_info.childDriveMN, "XF1230-1A0960") == 0 ||
-            strcmp(device->drive_info.bridge_info.childDriveMN, "XF1230-1A1920") == 0)
-        {
-            isSeagateVendor = true;
-        }
+        isSeagateVendor = is_Seagate_MN_Vendor_C_String(return_Device_Child_Product_ID(device));
     }
     else
     {
         // Enterprise
-        if (strcmp(device->drive_info.product_identification, "XF1230-1A0240") == 0 ||
-            strcmp(device->drive_info.product_identification, "XF1230-1A0480") == 0 ||
-            strcmp(device->drive_info.product_identification, "XF1230-1A0960") == 0 ||
-            strcmp(device->drive_info.product_identification, "XF1230-1A1920") == 0)
-        {
-            isSeagateVendor = true;
-        }
+        isSeagateVendor = is_Seagate_MN_Vendor_C_String(return_Device_Product_ID(device));
         if (!isSeagateVendor)
         {
             return (is_Seagate_Model_Number_Vendor_C(device, true));
@@ -2728,37 +2639,44 @@ OPENSEA_TRANSPORT_API bool is_Seagate_Model_Number_Vendor_C(const tDevice* M_NON
     return isSeagateVendor;
 }
 
+enum { VENDOR_D_STRING_CMP_LEN = 10 };
+
+M_PARAM_RO(1)
+M_NODISCARD
+M_NULL_TERM_STRING(1)
+static bool is_Seagate_MN_Vendor_D_String(const char * M_NONNULL string)
+{
+    bool isSeagateVendor = false;
+    if (string != M_NULLPTR)
+    {
+        if (strncmp(string, "ST500HM000", VENDOR_D_STRING_CMP_LEN) == 0 ||
+            strncmp(string, "ST500HM001", VENDOR_D_STRING_CMP_LEN) == 0 ||
+            strncmp(string, "ST480HM000", VENDOR_D_STRING_CMP_LEN) == 0 ||
+            strncmp(string, "ST480HM001", VENDOR_D_STRING_CMP_LEN) == 0 ||
+            strncmp(string, "ST240HM000", VENDOR_D_STRING_CMP_LEN) == 0 ||
+            strncmp(string, "ST240HM001", VENDOR_D_STRING_CMP_LEN) == 0 ||
+            strncmp(string, "ST120HM000", VENDOR_D_STRING_CMP_LEN) == 0 ||
+            strncmp(string, "ST120HM001", VENDOR_D_STRING_CMP_LEN) == 0)
+        {
+            isSeagateVendor = true;
+        }
+    }
+    return isSeagateVendor;
+}
+
+M_PARAM_RO(1)
+M_NODISCARD
 OPENSEA_TRANSPORT_API bool is_Seagate_Model_Number_Vendor_D(const tDevice* M_NONNULL device, bool USBchildDrive)
 {
     bool isSeagateVendor = false;
     // we need to check the model number for the ones used on the vendor products
     if (USBchildDrive)
     {
-        if (strncmp(device->drive_info.bridge_info.childDriveMN, "ST500HM000", 10) == 0 ||
-            strncmp(device->drive_info.bridge_info.childDriveMN, "ST500HM001", 10) == 0 ||
-            strncmp(device->drive_info.bridge_info.childDriveMN, "ST480HM000", 10) == 0 ||
-            strncmp(device->drive_info.bridge_info.childDriveMN, "ST480HM001", 10) == 0 ||
-            strncmp(device->drive_info.bridge_info.childDriveMN, "ST240HM000", 10) == 0 ||
-            strncmp(device->drive_info.bridge_info.childDriveMN, "ST240HM001", 10) == 0 ||
-            strncmp(device->drive_info.bridge_info.childDriveMN, "ST120HM000", 10) == 0 ||
-            strncmp(device->drive_info.bridge_info.childDriveMN, "ST120HM001", 10) == 0)
-        {
-            isSeagateVendor = true;
-        }
+        isSeagateVendor = is_Seagate_MN_Vendor_D_String(return_Device_Child_Product_ID(device));
     }
     else
     {
-        if (strncmp(device->drive_info.product_identification, "ST500HM000", 10) == 0 ||
-            strncmp(device->drive_info.product_identification, "ST500HM001", 10) == 0 ||
-            strncmp(device->drive_info.product_identification, "ST480HM000", 10) == 0 ||
-            strncmp(device->drive_info.product_identification, "ST480HM001", 10) == 0 ||
-            strncmp(device->drive_info.product_identification, "ST240HM000", 10) == 0 ||
-            strncmp(device->drive_info.product_identification, "ST240HM001", 10) == 0 ||
-            strncmp(device->drive_info.product_identification, "ST120HM000", 10) == 0 ||
-            strncmp(device->drive_info.product_identification, "ST120HM001", 10) == 0)
-        {
-            isSeagateVendor = true;
-        }
+        isSeagateVendor = is_Seagate_MN_Vendor_D_String(return_Device_Product_ID(device));
         if (!isSeagateVendor)
         {
             return (is_Seagate_Model_Number_Vendor_D(device, true));
@@ -2767,71 +2685,60 @@ OPENSEA_TRANSPORT_API bool is_Seagate_Model_Number_Vendor_D(const tDevice* M_NON
     return isSeagateVendor;
 }
 
+enum { SEAGATE_VENDOR_E_STRING_CMP_LEN = 11 };
+
+M_PARAM_RO(1)
+M_NODISCARD
+M_NULL_TERM_STRING(1)
+static bool is_Seagate_MN_Vendor_E_String(const char * M_NONNULL string)
+{
+    bool isSeagateVendor = false;
+    if (string != M_NULLPTR)
+    {
+        if (strncmp(string, "ST100FP0001", SEAGATE_VENDOR_E_STRING_CMP_LEN) == 0 ||
+            strncmp(string, "ST120FP0001", SEAGATE_VENDOR_E_STRING_CMP_LEN) == 0 ||
+            strncmp(string, "ST200FP0001", SEAGATE_VENDOR_E_STRING_CMP_LEN) == 0 ||
+            strncmp(string, "ST240FP0001", SEAGATE_VENDOR_E_STRING_CMP_LEN) == 0 ||
+            strncmp(string, "ST400FP0001", SEAGATE_VENDOR_E_STRING_CMP_LEN) == 0 ||
+            strncmp(string, "ST480FP0001", SEAGATE_VENDOR_E_STRING_CMP_LEN) == 0 ||
+            strncmp(string, "ST100FP0021", SEAGATE_VENDOR_E_STRING_CMP_LEN) == 0 ||
+            strncmp(string, "ST120FP0021", SEAGATE_VENDOR_E_STRING_CMP_LEN) == 0 ||
+            strncmp(string, "ST200FP0021", SEAGATE_VENDOR_E_STRING_CMP_LEN) == 0 ||
+            strncmp(string, "ST240FP0021", SEAGATE_VENDOR_E_STRING_CMP_LEN) == 0 ||
+            strncmp(string, "ST400FP0021", SEAGATE_VENDOR_E_STRING_CMP_LEN) == 0 ||
+            strncmp(string, "ST480FP0021", SEAGATE_VENDOR_E_STRING_CMP_LEN) == 0 ||
+            strncmp(string, "ST100FN0001", SEAGATE_VENDOR_E_STRING_CMP_LEN) == 0 ||
+            strncmp(string, "ST120FN0001", SEAGATE_VENDOR_E_STRING_CMP_LEN) == 0 ||
+            strncmp(string, "ST200FN0001", SEAGATE_VENDOR_E_STRING_CMP_LEN) == 0 ||
+            strncmp(string, "ST240FN0001", SEAGATE_VENDOR_E_STRING_CMP_LEN) == 0 ||
+            strncmp(string, "ST400FN0001", SEAGATE_VENDOR_E_STRING_CMP_LEN) == 0 ||
+            strncmp(string, "ST480FN0001", SEAGATE_VENDOR_E_STRING_CMP_LEN) == 0 ||
+            strncmp(string, "ST100FN0021", SEAGATE_VENDOR_E_STRING_CMP_LEN) == 0 ||
+            strncmp(string, "ST120FN0021", SEAGATE_VENDOR_E_STRING_CMP_LEN) == 0 ||
+            strncmp(string, "ST200FN0021", SEAGATE_VENDOR_E_STRING_CMP_LEN) == 0 ||
+            strncmp(string, "ST240FN0021", SEAGATE_VENDOR_E_STRING_CMP_LEN) == 0 ||
+            strncmp(string, "ST400FN0021", SEAGATE_VENDOR_E_STRING_CMP_LEN) == 0 ||
+            strncmp(string, "ST480FN0021", SEAGATE_VENDOR_E_STRING_CMP_LEN) == 0)
+        {
+            isSeagateVendor = true;
+        }
+    }
+    return isSeagateVendor;
+}
+
+M_PARAM_RO(1)
+M_NODISCARD
 OPENSEA_TRANSPORT_API bool is_Seagate_Model_Number_Vendor_E(const tDevice* M_NONNULL device, bool USBchildDrive)
 {
     bool isSeagateVendor = false;
     // we need to check the model number for the ones used on the vendor products
     if (USBchildDrive)
     {
-        // Enterprise
-        if (strncmp(device->drive_info.bridge_info.childDriveMN, "ST100FP0001", 11) == 0 ||
-            strncmp(device->drive_info.bridge_info.childDriveMN, "ST120FP0001", 11) == 0 ||
-            strncmp(device->drive_info.bridge_info.childDriveMN, "ST200FP0001", 11) == 0 ||
-            strncmp(device->drive_info.bridge_info.childDriveMN, "ST240FP0001", 11) == 0 ||
-            strncmp(device->drive_info.bridge_info.childDriveMN, "ST400FP0001", 11) == 0 ||
-            strncmp(device->drive_info.bridge_info.childDriveMN, "ST480FP0001", 11) == 0 ||
-            strncmp(device->drive_info.bridge_info.childDriveMN, "ST100FP0021", 11) == 0 ||
-            strncmp(device->drive_info.bridge_info.childDriveMN, "ST120FP0021", 11) == 0 ||
-            strncmp(device->drive_info.bridge_info.childDriveMN, "ST200FP0021", 11) == 0 ||
-            strncmp(device->drive_info.bridge_info.childDriveMN, "ST240FP0021", 11) == 0 ||
-            strncmp(device->drive_info.bridge_info.childDriveMN, "ST400FP0021", 11) == 0 ||
-            strncmp(device->drive_info.bridge_info.childDriveMN, "ST480FP0021", 11) == 0 ||
-            strncmp(device->drive_info.bridge_info.childDriveMN, "ST100FN0001", 11) == 0 ||
-            strncmp(device->drive_info.bridge_info.childDriveMN, "ST120FN0001", 11) == 0 ||
-            strncmp(device->drive_info.bridge_info.childDriveMN, "ST200FN0001", 11) == 0 ||
-            strncmp(device->drive_info.bridge_info.childDriveMN, "ST240FN0001", 11) == 0 ||
-            strncmp(device->drive_info.bridge_info.childDriveMN, "ST400FN0001", 11) == 0 ||
-            strncmp(device->drive_info.bridge_info.childDriveMN, "ST480FN0001", 11) == 0 ||
-            strncmp(device->drive_info.bridge_info.childDriveMN, "ST100FN0021", 11) == 0 ||
-            strncmp(device->drive_info.bridge_info.childDriveMN, "ST120FN0021", 11) == 0 ||
-            strncmp(device->drive_info.bridge_info.childDriveMN, "ST200FN0021", 11) == 0 ||
-            strncmp(device->drive_info.bridge_info.childDriveMN, "ST240FN0021", 11) == 0 ||
-            strncmp(device->drive_info.bridge_info.childDriveMN, "ST400FN0021", 11) == 0 ||
-            strncmp(device->drive_info.bridge_info.childDriveMN, "ST480FN0021", 11) == 0)
-        {
-            isSeagateVendor = true;
-        }
+        isSeagateVendor = is_Seagate_MN_Vendor_E_String(return_Device_Child_Product_ID(device));
     }
     else
     {
-        // Enterprise
-        if (strncmp(device->drive_info.product_identification, "ST100FP0001", 11) == 0 ||
-            strncmp(device->drive_info.product_identification, "ST120FP0001", 11) == 0 ||
-            strncmp(device->drive_info.product_identification, "ST200FP0001", 11) == 0 ||
-            strncmp(device->drive_info.product_identification, "ST240FP0001", 11) == 0 ||
-            strncmp(device->drive_info.product_identification, "ST400FP0001", 11) == 0 ||
-            strncmp(device->drive_info.product_identification, "ST480FP0001", 11) == 0 ||
-            strncmp(device->drive_info.product_identification, "ST100FP0021", 11) == 0 ||
-            strncmp(device->drive_info.product_identification, "ST120FP0021", 11) == 0 ||
-            strncmp(device->drive_info.product_identification, "ST200FP0021", 11) == 0 ||
-            strncmp(device->drive_info.product_identification, "ST240FP0021", 11) == 0 ||
-            strncmp(device->drive_info.product_identification, "ST400FP0021", 11) == 0 ||
-            strncmp(device->drive_info.product_identification, "ST480FP0021", 11) == 0 ||
-            strncmp(device->drive_info.product_identification, "ST100FN0001", 11) == 0 ||
-            strncmp(device->drive_info.product_identification, "ST120FN0001", 11) == 0 ||
-            strncmp(device->drive_info.product_identification, "ST200FN0001", 11) == 0 ||
-            strncmp(device->drive_info.product_identification, "ST240FN0001", 11) == 0 ||
-            strncmp(device->drive_info.product_identification, "ST400FN0001", 11) == 0 ||
-            strncmp(device->drive_info.product_identification, "ST480FN0001", 11) == 0 ||
-            strncmp(device->drive_info.product_identification, "ST100FN0021", 11) == 0 ||
-            strncmp(device->drive_info.product_identification, "ST120FN0021", 11) == 0 ||
-            strncmp(device->drive_info.product_identification, "ST200FN0021", 11) == 0 ||
-            strncmp(device->drive_info.product_identification, "ST240FN0021", 11) == 0 ||
-            strncmp(device->drive_info.product_identification, "ST400FN0021", 11) == 0 ||
-            strncmp(device->drive_info.product_identification, "ST480FN0021", 11) == 0)
-        {
-            isSeagateVendor = true;
-        }
+        isSeagateVendor = is_Seagate_MN_Vendor_E_String(return_Device_Product_ID(device));
         if (!isSeagateVendor)
         {
             return (is_Seagate_Model_Number_Vendor_E(device, true));
@@ -2840,14 +2747,16 @@ OPENSEA_TRANSPORT_API bool is_Seagate_Model_Number_Vendor_E(const tDevice* M_NON
     return isSeagateVendor;
 }
 
+M_PARAM_RO(1)
+M_NODISCARD
 OPENSEA_TRANSPORT_API bool is_Seagate_Model_Number_Vendor_SSD_PJ(const tDevice* M_NONNULL device, bool USBchildDrive)
 {
     // These are some older enterprise SSDs that had some unique capabilities.
     bool        isSeagateVendor = false;
-    const char* mnPtr           = &device->drive_info.product_identification[0];
+    const char* mnPtr           = return_Device_Product_ID(device);
     if (USBchildDrive)
     {
-        mnPtr = &device->drive_info.bridge_info.childDriveMN[0];
+        mnPtr = return_Device_Child_Product_ID(device);
     }
     if (safe_strlen(mnPtr))
     {
@@ -2877,79 +2786,75 @@ OPENSEA_TRANSPORT_API bool is_Seagate_Model_Number_Vendor_SSD_PJ(const tDevice* 
     return isSeagateVendor;
 }
 
+enum { SEAGATE_MN_VENDOR_F_STRING_LEN = 7 };
+
+M_PARAM_RO(1)
+M_NODISCARD
+M_NULL_TERM_STRING(1)
+static bool is_Seagate_MN_Vendor_F_String(const char* M_NONNULL mnPtr)
+{
+    bool isSeagateVendor = false;
+    if (mnPtr != M_NULLPTR)
+    {
+        if (((strstr(mnPtr, "ST") != M_NULLPTR) &&
+             (strstr(mnPtr, "401") != M_NULLPTR)) // newer models
+            || ((strstr(mnPtr, "ZA") != M_NULLPTR) &&
+                (find_last_occurrence_in_string(mnPtr, "CM") == SEAGATE_MN_VENDOR_F_STRING_LEN)) ||
+            ((strstr(mnPtr, "ZA") != M_NULLPTR) &&
+             (find_last_occurrence_in_string(mnPtr, "CV") == SEAGATE_MN_VENDOR_F_STRING_LEN)) ||
+            ((strstr(mnPtr, "ZA") != M_NULLPTR) &&
+             (find_last_occurrence_in_string(mnPtr, "MC") == SEAGATE_MN_VENDOR_F_STRING_LEN)) ||
+            ((strstr(mnPtr, "ZA") != M_NULLPTR) &&
+             (find_last_occurrence_in_string(mnPtr, "GM") == SEAGATE_MN_VENDOR_F_STRING_LEN)) ||
+            ((strstr(mnPtr, "ZA") != M_NULLPTR) &&
+             (find_last_occurrence_in_string(mnPtr, "MC") == SEAGATE_MN_VENDOR_F_STRING_LEN)) ||
+            ((strstr(mnPtr, "ZA") != M_NULLPTR) &&
+             (find_last_occurrence_in_string(mnPtr, "NM10002") ==
+              SEAGATE_MN_VENDOR_F_STRING_LEN)) // Vendor_F and Vendor_G has same model# except for last part, so need more chars for comparison
+            || ((strstr(mnPtr, "ZA") != M_NULLPTR) &&
+                (find_last_occurrence_in_string(mnPtr, "NX") == SEAGATE_MN_VENDOR_F_STRING_LEN)) ||
+            ((strstr(mnPtr, "ZA") != M_NULLPTR) &&
+             (find_last_occurrence_in_string(mnPtr, "ZH") == SEAGATE_MN_VENDOR_F_STRING_LEN)) ||
+            ((strstr(mnPtr, "ZA") != M_NULLPTR) &&
+             (find_last_occurrence_in_string(mnPtr, "ZG") == SEAGATE_MN_VENDOR_F_STRING_LEN)) ||
+            ((strstr(mnPtr, "YA") != M_NULLPTR) &&
+             (find_last_occurrence_in_string(mnPtr, "CM") == SEAGATE_MN_VENDOR_F_STRING_LEN)) ||
+            ((strstr(mnPtr, "XA") != M_NULLPTR) &&
+             (find_last_occurrence_in_string(mnPtr, "DC") == SEAGATE_MN_VENDOR_F_STRING_LEN)) // older models
+        )
+        {
+            isSeagateVendor = true;
+        }
+    }
+    return isSeagateVendor;
+}
+
+M_PARAM_RO(1)
+M_NODISCARD
 OPENSEA_TRANSPORT_API bool is_Seagate_Model_Number_Vendor_F(const tDevice* M_NONNULL device, bool USBchildDrive)
 {
     bool isSeagateVendor = false;
     // we need to check the model number for the ones used on the Vendor products
     if (USBchildDrive)
     {
-        if (((strstr(device->drive_info.bridge_info.childDriveMN, "ST") != M_NULLPTR) &&
-             (strstr(device->drive_info.bridge_info.childDriveMN, "401") != M_NULLPTR)) // newer models
-            || ((strstr(device->drive_info.bridge_info.childDriveMN, "ZA") != M_NULLPTR) &&
-                (find_last_occurrence_in_string(device->drive_info.bridge_info.childDriveMN, "CM") == 7)) ||
-            ((strstr(device->drive_info.bridge_info.childDriveMN, "ZA") != M_NULLPTR) &&
-             (find_last_occurrence_in_string(device->drive_info.bridge_info.childDriveMN, "CV") == 7)) ||
-            ((strstr(device->drive_info.bridge_info.childDriveMN, "ZA") != M_NULLPTR) &&
-             (find_last_occurrence_in_string(device->drive_info.bridge_info.childDriveMN, "MC") == 7)) ||
-            ((strstr(device->drive_info.bridge_info.childDriveMN, "ZA") != M_NULLPTR) &&
-             (find_last_occurrence_in_string(device->drive_info.bridge_info.childDriveMN, "GM") == 7)) ||
-            ((strstr(device->drive_info.bridge_info.childDriveMN, "ZA") != M_NULLPTR) &&
-             (find_last_occurrence_in_string(device->drive_info.bridge_info.childDriveMN, "MC") == 7)) ||
-            ((strstr(device->drive_info.bridge_info.childDriveMN, "ZA") != M_NULLPTR) &&
-             (find_last_occurrence_in_string(device->drive_info.bridge_info.childDriveMN, "NM10002") ==
-              7)) // Vendor_F and Vendor_G has same model# except for last part, so need more chars for comparison
-            || ((strstr(device->drive_info.bridge_info.childDriveMN, "ZA") != M_NULLPTR) &&
-                (find_last_occurrence_in_string(device->drive_info.bridge_info.childDriveMN, "NX") == 7)) ||
-            ((strstr(device->drive_info.bridge_info.childDriveMN, "ZA") != M_NULLPTR) &&
-             (find_last_occurrence_in_string(device->drive_info.bridge_info.childDriveMN, "ZG") == 7)) ||
-            ((strstr(device->drive_info.bridge_info.childDriveMN, "ZA") != M_NULLPTR) &&
-             (find_last_occurrence_in_string(device->drive_info.bridge_info.childDriveMN, "ZH") == 7)) ||
-            ((strstr(device->drive_info.bridge_info.childDriveMN, "YA") != M_NULLPTR) &&
-             (find_last_occurrence_in_string(device->drive_info.bridge_info.childDriveMN, "CM") == 7)) ||
-            ((strstr(device->drive_info.bridge_info.childDriveMN, "XA") != M_NULLPTR) &&
-             (find_last_occurrence_in_string(device->drive_info.bridge_info.childDriveMN, "DC") == 7)) // older models
+        isSeagateVendor = is_Seagate_MN_Vendor_F_String(return_Device_Child_Product_ID(device));
+        if (!isSeagateVendor)
+        {
             /*The following are unique to some USB SSD products. These seem to all report UHFS00.1 for firmware rev, but
              * trying to only match UHFS for now These drives also seem to set "Seagate SSD" for the MN in the child
              * drive info. Since they are USB, these should only be checked like this as they are not being manufactured
              * any other way for now. - TJE
              */
-            || ((strstr(device->drive_info.bridge_info.childDriveMN, "Seagate SSD") != M_NULLPTR) &&
-                (strstr(device->drive_info.bridge_info.childDriveFW, "UHFS") != M_NULLPTR)))
-        {
-            isSeagateVendor = true;
+            if ((strstr(return_Device_Child_Product_ID(device), "Seagate SSD") != M_NULLPTR) &&
+                    (strstr(return_Device_Child_Product_Revision(device), "UHFS") != M_NULLPTR))
+            {
+                isSeagateVendor = true;
+            }
         }
     }
     else
     {
-        if (((strstr(device->drive_info.product_identification, "ST") != M_NULLPTR) &&
-             (strstr(device->drive_info.product_identification, "401") != M_NULLPTR)) // newer models
-            || ((strstr(device->drive_info.product_identification, "ZA") != M_NULLPTR) &&
-                (find_last_occurrence_in_string(device->drive_info.product_identification, "CM") == 7)) ||
-            ((strstr(device->drive_info.product_identification, "ZA") != M_NULLPTR) &&
-             (find_last_occurrence_in_string(device->drive_info.product_identification, "CV") == 7)) ||
-            ((strstr(device->drive_info.product_identification, "ZA") != M_NULLPTR) &&
-             (find_last_occurrence_in_string(device->drive_info.product_identification, "MC") == 7)) ||
-            ((strstr(device->drive_info.product_identification, "ZA") != M_NULLPTR) &&
-             (find_last_occurrence_in_string(device->drive_info.product_identification, "GM") == 7)) ||
-            ((strstr(device->drive_info.product_identification, "ZA") != M_NULLPTR) &&
-             (find_last_occurrence_in_string(device->drive_info.product_identification, "MC") == 7)) ||
-            ((strstr(device->drive_info.product_identification, "ZA") != M_NULLPTR) &&
-             (find_last_occurrence_in_string(device->drive_info.product_identification, "NM10002") ==
-              7)) // Vendor_F and Vendor_G has same model# except for last part, so need more chars for comparison
-            || ((strstr(device->drive_info.product_identification, "ZA") != M_NULLPTR) &&
-                (find_last_occurrence_in_string(device->drive_info.product_identification, "NX") == 7)) ||
-            ((strstr(device->drive_info.product_identification, "ZA") != M_NULLPTR) &&
-             (find_last_occurrence_in_string(device->drive_info.product_identification, "ZH") == 7)) ||
-            ((strstr(device->drive_info.product_identification, "ZA") != M_NULLPTR) &&
-             (find_last_occurrence_in_string(device->drive_info.product_identification, "ZG") == 7)) ||
-            ((strstr(device->drive_info.product_identification, "YA") != M_NULLPTR) &&
-             (find_last_occurrence_in_string(device->drive_info.product_identification, "CM") == 7)) ||
-            ((strstr(device->drive_info.product_identification, "XA") != M_NULLPTR) &&
-             (find_last_occurrence_in_string(device->drive_info.product_identification, "DC") == 7)) // older models
-        )
-        {
-            isSeagateVendor = true;
-        }
+        isSeagateVendor = is_Seagate_MN_Vendor_F_String(return_Device_Product_ID(device));
         if (!isSeagateVendor)
         {
             return (is_Seagate_Model_Number_Vendor_F(device, true));
@@ -2958,6 +2863,32 @@ OPENSEA_TRANSPORT_API bool is_Seagate_Model_Number_Vendor_F(const tDevice* M_NON
     return isSeagateVendor;
 }
 
+enum { SEAGATE_MN_VENDOR_G_STRING_LEN = 7 };
+
+M_PARAM_RO(1)
+M_NODISCARD
+M_NULL_TERM_STRING(1)
+static bool is_Seagate_MN_Vendor_G_String(const char * M_NONNULL string)
+{
+    bool isSeagateVendor = false;
+    if (string != M_NULLPTR)
+    {
+        if (((strstr(string, "XA") != M_NULLPTR) &&
+                ((find_last_occurrence_in_string(string, "LE") == SEAGATE_MN_VENDOR_G_STRING_LEN) ||
+                (find_last_occurrence_in_string(string, "ME") == SEAGATE_MN_VENDOR_G_STRING_LEN))) ||
+                ((strstr(string, "ZA") != M_NULLPTR) &&
+                (find_last_occurrence_in_string(string, "NM10001") ==
+                SEAGATE_MN_VENDOR_G_STRING_LEN)) // Vendor_F and Vendor_G has same model# except for last part, so need more chars for comparison
+            )
+        {
+            isSeagateVendor = true;
+        }
+    }
+    return isSeagateVendor;
+}
+
+M_PARAM_RO(1)
+M_NODISCARD
 OPENSEA_TRANSPORT_API bool is_Seagate_Model_Number_Vendor_G(const tDevice* M_NONNULL device, bool USBchildDrive)
 {
     bool isSeagateVendor = false;
@@ -2965,29 +2896,11 @@ OPENSEA_TRANSPORT_API bool is_Seagate_Model_Number_Vendor_G(const tDevice* M_NON
     // we need to check the model number for the ones used on the Vendor products
     if (USBchildDrive)
     {
-        if (((strstr(device->drive_info.bridge_info.childDriveMN, "XA") != M_NULLPTR) &&
-             ((find_last_occurrence_in_string(device->drive_info.bridge_info.childDriveMN, "LE") == 7) ||
-              (find_last_occurrence_in_string(device->drive_info.bridge_info.childDriveMN, "ME") == 7))) ||
-            ((strstr(device->drive_info.bridge_info.childDriveMN, "ZA") != M_NULLPTR) &&
-             (find_last_occurrence_in_string(device->drive_info.bridge_info.childDriveMN, "NM10001") ==
-              7)) // Vendor_F and Vendor_G has same model# except for last part, so need more chars for comparison
-        )
-        {
-            isSeagateVendor = true;
-        }
+        isSeagateVendor = is_Seagate_MN_Vendor_G_String(return_Device_Child_Product_ID(device));
     }
     else
     {
-        if (((strstr(device->drive_info.product_identification, "XA") != M_NULLPTR) &&
-             ((find_last_occurrence_in_string(device->drive_info.product_identification, "LE") == 7) ||
-              (find_last_occurrence_in_string(device->drive_info.product_identification, "ME") == 7))) ||
-            ((strstr(device->drive_info.product_identification, "ZA") != M_NULLPTR) &&
-             (find_last_occurrence_in_string(device->drive_info.product_identification, "NM10001") ==
-              7)) // Vendor_F and Vendor_G has same model# except for last part, so need more chars for comparison
-        )
-        {
-            isSeagateVendor = true;
-        }
+        isSeagateVendor = is_Seagate_MN_Vendor_G_String(return_Device_Product_ID(device));
         if (!isSeagateVendor)
         {
             return (is_Seagate_Model_Number_Vendor_G(device, true));
@@ -2996,6 +2909,32 @@ OPENSEA_TRANSPORT_API bool is_Seagate_Model_Number_Vendor_G(const tDevice* M_NON
     return isSeagateVendor;
 }
 
+enum { SEAGATE_MN_VENDOR_H_STRING_LEN = 7 };
+
+M_PARAM_RO(1)
+M_NODISCARD
+M_NULL_TERM_STRING(1)
+static bool is_Seagate_MN_Vendor_H_String(const char * M_NONNULL string)
+{
+    bool isSeagateVendor = false;
+    if (string != M_NULLPTR)
+    {
+        if (((strstr(string, "ZP") != M_NULLPTR) &&
+             ((find_last_occurrence_in_string(string, "CM") == SEAGATE_MN_VENDOR_H_STRING_LEN) ||
+              (find_last_occurrence_in_string(string, "GM") == SEAGATE_MN_VENDOR_H_STRING_LEN) ||
+              (find_last_occurrence_in_string(string, "CV") == SEAGATE_MN_VENDOR_H_STRING_LEN) ||
+              (find_last_occurrence_in_string(string, "NM") == SEAGATE_MN_VENDOR_H_STRING_LEN))) ||
+            ((strstr(string, "XP") != M_NULLPTR) &&
+             (find_last_occurrence_in_string(string, "DC") == SEAGATE_MN_VENDOR_H_STRING_LEN)))
+        {
+            isSeagateVendor = true;
+        }
+    }
+    return isSeagateVendor;
+}
+
+M_PARAM_RO(1)
+M_NODISCARD
 OPENSEA_TRANSPORT_API bool is_Seagate_Model_Number_Vendor_H(const tDevice* M_NONNULL device, bool USBchildDrive)
 {
     bool isSeagateVendor = false;
@@ -3003,29 +2942,11 @@ OPENSEA_TRANSPORT_API bool is_Seagate_Model_Number_Vendor_H(const tDevice* M_NON
     // we need to check the model number for the ones used on the Vendor products
     if (USBchildDrive)
     {
-        if (((strstr(device->drive_info.bridge_info.childDriveMN, "ZP") != M_NULLPTR) &&
-             ((find_last_occurrence_in_string(device->drive_info.bridge_info.childDriveMN, "CM") == 7) ||
-              (find_last_occurrence_in_string(device->drive_info.bridge_info.childDriveMN, "GM") == 7) ||
-              (find_last_occurrence_in_string(device->drive_info.bridge_info.childDriveMN, "CV") == 7) ||
-              (find_last_occurrence_in_string(device->drive_info.bridge_info.childDriveMN, "NM") == 7))) ||
-            ((strstr(device->drive_info.bridge_info.childDriveMN, "XP") != M_NULLPTR) &&
-             (find_last_occurrence_in_string(device->drive_info.bridge_info.childDriveMN, "DC") == 7)))
-        {
-            isSeagateVendor = true;
-        }
+        isSeagateVendor = is_Seagate_MN_Vendor_H_String(return_Device_Child_Product_ID(device));
     }
     else
     {
-        if (((strstr(device->drive_info.product_identification, "ZP") != M_NULLPTR) &&
-             ((find_last_occurrence_in_string(device->drive_info.product_identification, "CM") == 7) ||
-              (find_last_occurrence_in_string(device->drive_info.product_identification, "GM") == 7) ||
-              (find_last_occurrence_in_string(device->drive_info.product_identification, "CV") == 7) ||
-              (find_last_occurrence_in_string(device->drive_info.product_identification, "NM") == 7))) ||
-            ((strstr(device->drive_info.product_identification, "XP") != M_NULLPTR) &&
-             (find_last_occurrence_in_string(device->drive_info.product_identification, "DC") == 7)))
-        {
-            isSeagateVendor = true;
-        }
+        isSeagateVendor = is_Seagate_MN_Vendor_H_String(return_Device_Product_ID(device));
         if (!isSeagateVendor)
         {
             return (is_Seagate_Model_Number_Vendor_H(device, true));
@@ -3034,11 +2955,21 @@ OPENSEA_TRANSPORT_API bool is_Seagate_Model_Number_Vendor_H(const tDevice* M_NON
     return isSeagateVendor;
 }
 
+enum VendorKProductIDs
+{
+    VendorKProductID_1120 = 0x1120,
+    VendorKProductID_1131 = 0x1131,
+    VendorKProductID_1132 = 0x1132,
+    VendorKProductID_207C = 0x207C
+};
+
+M_PARAM_RO(1)
+M_NODISCARD
 OPENSEA_TRANSPORT_API bool is_Seagate_Vendor_K(const tDevice* M_NONNULL device)
 {
     bool isVendorK = false;
     // LaCie Vendor ID
-    if (is_LaCie(device) || is_Seagate_USB_Vendor_ID(device->drive_info.T10_vendor_ident))
+    if (is_LaCie(device) || is_Seagate_USB_Vendor_ID(return_Device_Vendor_ID(device)))
     {
         // PID can be set to 1120, 1131, or 1132
         if (device->drive_info.adapter_info.vendorIDValid &&
@@ -3046,9 +2977,9 @@ OPENSEA_TRANSPORT_API bool is_Seagate_Vendor_K(const tDevice* M_NONNULL device)
         {
             if (device->drive_info.adapter_info.productIDValid)
             {
-                if (device->drive_info.adapter_info.productID == 0x1120 ||
-                    device->drive_info.adapter_info.productID == 0x1131 ||
-                    device->drive_info.adapter_info.productID == 0x1132)
+                if (device->drive_info.adapter_info.productID == VendorKProductID_1120 ||
+                    device->drive_info.adapter_info.productID == VendorKProductID_1131 ||
+                    device->drive_info.adapter_info.productID == VendorKProductID_1132)
                 {
                     isVendorK = true;
                 }
@@ -3059,23 +2990,23 @@ OPENSEA_TRANSPORT_API bool is_Seagate_Vendor_K(const tDevice* M_NONNULL device)
         {
             if (device->drive_info.adapter_info.productIDValid)
             {
-                if (device->drive_info.adapter_info.productID == 0x207C)
+                if (device->drive_info.adapter_info.productID == VendorKProductID_207C)
                 {
                     isVendorK = true;
                 }
             }
         }
-        if (!isVendorK && (strcmp(device->drive_info.product_identification, "Rugged Mini SSD") == 0 ||
-                           strcmp(device->drive_info.product_identification, "Ultra Touch SSD") == 0))
+        if (!isVendorK && (strcmp(return_Device_Product_ID(device), "Rugged Mini SSD") == 0 ||
+                           strcmp(return_Device_Product_ID(device), "Ultra Touch SSD") == 0))
         {
             if (device->drive_info.bridge_info.isValid &&
-                strcmp(device->drive_info.bridge_info.childDriveMN, "Seagate SSD") == 0)
+                strcmp(return_Device_Child_Product_ID(device), "Seagate SSD") == 0)
             {
                 // Known FWRevs
-                if (strcmp(device->drive_info.bridge_info.childDriveFW, "W0519CR0") == 0 ||
-                    strcmp(device->drive_info.bridge_info.childDriveFW, "W0918AR0") == 0 ||
-                    strcmp(device->drive_info.bridge_info.childDriveFW, "W0918BR0") == 0 ||
-                    strcmp(device->drive_info.bridge_info.childDriveFW, "W1005AM0") == 0)
+                if (strcmp(return_Device_Child_Product_Revision(device), "W0519CR0") == 0 ||
+                    strcmp(return_Device_Child_Product_Revision(device), "W0918AR0") == 0 ||
+                    strcmp(return_Device_Child_Product_Revision(device), "W0918BR0") == 0 ||
+                    strcmp(return_Device_Child_Product_Revision(device), "W1005AM0") == 0)
                 {
                     isVendorK = true;
                 }
@@ -3086,6 +3017,7 @@ OPENSEA_TRANSPORT_API bool is_Seagate_Vendor_K(const tDevice* M_NONNULL device)
 }
 
 M_PARAM_RO(1)
+M_NODISCARD
 OPENSEA_TRANSPORT_API eSeagateFamily is_Seagate_Family(const tDevice* M_NONNULL device)
 {
     eSeagateFamily isSeagateFamily = NON_SEAGATE;
@@ -3350,8 +3282,8 @@ enum {
     DATA_32K = UINT32_C(32) * UINT32_C(1024)
 };
 
-M_STATIC_ASSERT((DATA_64K > 0) && ((DATA_64K & (DATA_64K - 1)) == 0), This_constant_must_be_a_power_of_2!);
-M_STATIC_ASSERT((DATA_32K > 0) && ((DATA_32K & (DATA_32K - 1)) == 0), This_constant_must_be_a_power_of_2!);
+M_STATIC_ASSERT((DATA_64K > 0) && ((DATA_64K & (DATA_64K - 1)) == 0), This_constant_must_be_a_power_of_2);
+M_STATIC_ASSERT((DATA_32K > 0) && ((DATA_32K & (DATA_32K - 1)) == 0), This_constant_must_be_a_power_of_2);
 
 //! \fn static uint32_t get_OS_Transfer_Size_For_Device(const tDevice* M_NONNULL device, uint32_t startingSize)
 //! \brief Determine the maximum transfer size allowed by the OS for a given device...this takes into account OS-specific limitations.
@@ -3374,7 +3306,7 @@ M_PARAM_RO(1) static uint32_t get_OS_Transfer_Size_For_Device(const tDevice* M_N
         transferSizeBytes = device->os_info.maxXferLength;
     }
 #elif defined (__sun)
-    if (device->os_info.maxXferLength > 0 && device->os_info.adapterMaxTransferSize < transferSizeBytes)
+    if (device->os_info.adapterMaxTransferSize > 0 && device->os_info.adapterMaxTransferSize < transferSizeBytes)
     {
         transferSizeBytes = device->os_info.adapterMaxTransferSize;
     }
@@ -3478,7 +3410,7 @@ M_PARAM_RO(1) static uint32_t get_Native_Transfer_Size_For_Device_From_Hacks(con
 M_PARAM_RO(1) static uint32_t get_Transfer_Size_For_Device_From_Hacks(const tDevice* M_NONNULL device, const uint32_t currentTransferSize, eCommandXferSizeType xferSizeType)
 {
     uint32_t transferSizeBytes = currentTransferSize;
-    if (device->drive_info.passThroughHacks.hacksSetByReportedID || device->drive_info.passThroughHacks.someHacksSetByOSDiscovery)
+    if (has_Any_Provenance(device))
     {
         switch (xferSizeType)
         {
@@ -3500,7 +3432,8 @@ M_PARAM_RO(1) static uint32_t get_Transfer_Size_For_Device_From_Hacks(const tDev
 // This looks for COMPATIBLE
 M_PARAM_RO(1) OPENSEA_TRANSPORT_API uint32_t get_Transfer_Size_For_Device(const tDevice* M_NONNULL device, eCommandXferSizeType xferSizeType)
 {
-    // Default starting point of 64K because it usually is fine
+    // Default starting point of 64K because it consistently works nearly everywhere.
+    // Once OS or other limitations are better understood, then we can increase this further
     uint32_t transferSizeBytes = DATA_64K;
     switch (get_Device_InterfaceType(device))
     {
@@ -3514,10 +3447,22 @@ M_PARAM_RO(1) OPENSEA_TRANSPORT_API uint32_t get_Transfer_Size_For_Device(const 
     case SD_INTERFACE:
     case IEEE_1394_INTERFACE:
     default:
-        // For these other interfaces, dropping the size due to variations in how well things work.
-        // If we have specific passthrough hacks set, then and only then, will this be increased...it
-        // may also be decreased.
-        transferSizeBytes = DATA_32K;
+        // Identity-class knowledge (adapter profile or device self-report) that this bridge
+        // path's transfer limit is characterized lets us start at the direct-attach 64K ceiling
+        // and work down from there. Deliberately never raised above the direct-attach default
+        // until the per-OS interface limits are better understood; the OS and hack clamps below
+        // still apply.
+        if (has_Reported_ID_Provenance(device) &&
+            (device->drive_info.passThroughHacks.scsiHacks.maxTransferLength != 0 ||
+             device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength != 0 ||
+             device->drive_info.passThroughHacks.nvmePTHacks.maxTransferLength != 0))
+        {
+            transferSizeBytes = DATA_64K;
+        }
+        else
+        {
+            transferSizeBytes = DATA_32K;
+        }
         break;
     }
 
@@ -3930,3266 +3875,17 @@ OPENSEA_TRANSPORT_API bool is_Removable_Media(const tDevice* M_NONNULL device)
     return result;
 }
 
-M_NONNULL_PARAM_LIST(1)
-M_PARAM_RW(1)
-static bool set_Seagate_USB_Hacks_By_PID(tDevice* device)
-{
-    bool passthroughHacksSet                                   = false;
-    device->drive_info.passThroughHacks.scsiHacks.noSATVPDPage = true;
-    switch (device->drive_info.adapter_info.productID)
-    {
-    case 0x0888: // 0BC2 VID
-        device->drive_info.passThroughHacks.passthroughType = ATA_PASSTHROUGH_NEC;
-        passthroughHacksSet                                 = true;
-        break;
-    case 0x0500: // ST3750640A
-        device->drive_info.passThroughHacks.passthroughType                       = PASSTHROUGH_NONE;
-        passthroughHacksSet                                                       = true;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        device->drive_info.passThroughHacks.turfValue                             = 5;
-        device->drive_info.passThroughHacks.scsiHacks.preSCSI2InqData             = true;
-        device->drive_info.passThroughHacks.scsiHacks.scsiInq.productIDOffset     = 8;
-        device->drive_info.passThroughHacks.scsiHacks.scsiInq.productIDLength     = 24;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw6               = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noVPDPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 122880;
-        break;
-    case 0x0501: //
-        // revision 0002h
-        device->drive_info.passThroughHacks.passthroughType                     = ATA_PASSTHROUGH_CYPRESS;
-        passthroughHacksSet                                                     = true;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure = true;
-        device->drive_info.passThroughHacks.turfValue                           = 6;
-        device->drive_info.passThroughHacks.scsiHacks.preSCSI2InqData           = true;
-        // device->drive_info.passThroughHacks.scsiHacks.scsiInq
-        device->drive_info.passThroughHacks.scsiHacks.noVPDPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 65536;
-        device->drive_info.passThroughHacks.ataPTHacks.ata28BitOnly               = true;
-        device->drive_info.passThroughHacks.ataPTHacks.dmaNotSupported =
-            true; // TODO: Cypress passthrough has a bit for UDMA mode, but didn't appear to work in testing.
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength = 65536;
-        break;
-    case 0x0502:
-        // revision 0200h
-        device->drive_info.passThroughHacks.passthroughType                       = ATA_PASSTHROUGH_TI;
-        passthroughHacksSet                                                       = true;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        device->drive_info.passThroughHacks.turfValue                             = 14;
-        device->drive_info.passThroughHacks.scsiHacks.noVPDPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noModePages                 = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 65536;
-        device->drive_info.passThroughHacks.ataPTHacks.ata28BitOnly               = true;
-        device->drive_info.passThroughHacks.ataPTHacks.dmaNotSupported            = true;
-        device->drive_info.passThroughHacks.ataPTHacks.noMultipleModeCommands =
-            true; // mutliple mode commands don't work in passthrough.
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength = 65536;
-        break;
-    case 0x0503: // Seagate External Drive
-        // revision 0240h
-        device->drive_info.passThroughHacks.passthroughType                       = ATA_PASSTHROUGH_CYPRESS;
-        passthroughHacksSet                                                       = true;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        device->drive_info.passThroughHacks.turfValue                             = 6;
-        device->drive_info.passThroughHacks.scsiHacks.preSCSI2InqData             = true;
-        device->drive_info.passThroughHacks.scsiHacks.scsiInq.vendorIDOffset      = 8;
-        device->drive_info.passThroughHacks.scsiHacks.scsiInq.vendorIDLength      = 8;
-        device->drive_info.passThroughHacks.scsiHacks.scsiInq.productIDOffset     = 16;
-        device->drive_info.passThroughHacks.scsiHacks.scsiInq.productIDLength     = 14;
-        device->drive_info.passThroughHacks.scsiHacks.noVPDPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 65536;
-        device->drive_info.passThroughHacks.ataPTHacks.ata28BitOnly               = true;
-        device->drive_info.passThroughHacks.ataPTHacks.dmaNotSupported =
-            true; // TODO: Cypress passthrough has a bit for UDMA mode, but didn't appear to work in testing.
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength = 65536;
-        break;
-    case 0x1000: // FreeAgentGoSmall
-        passthroughHacksSet                                                       = true;
-        device->drive_info.passThroughHacks.passthroughType                       = ATA_PASSTHROUGH_SAT;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        device->drive_info.passThroughHacks.turfValue                             = 9;
-        device->drive_info.passThroughHacks.scsiHacks.unitSNAvailable             = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noModeSubPages              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 65536;
-        device->drive_info.passThroughHacks.ataPTHacks.ata28BitOnly               = true;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysUseTPSIUForSATPassthrough = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.dmaNotSupported                 = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength               = 65536;
-        break;
-    case 0x200D: // Game Drive XBox
-    case 0x200F: // Game Drive XBox
-        passthroughHacksSet                                                       = true;
-        device->drive_info.passThroughHacks.passthroughType                       = ATA_PASSTHROUGH_SAT;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        device->drive_info.passThroughHacks.turfValue                             = 34;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw6               = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16              = true;
-        device->drive_info.passThroughHacks.scsiHacks.unitSNAvailable             = true;
-        device->drive_info.passThroughHacks.scsiHacks.noModePages                 = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogSubPages               = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 524288;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.limitedUseTPSIU               = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoSupported   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoNeedsTDIR   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength             = 130560;
-        break;
-    case 0x2020: // Firecuda HDD
-    case 0x2021: // Firecuda HDD
-    case 0x2022: // Firecuda HDD hub
-        passthroughHacksSet                                                       = true;
-        device->drive_info.passThroughHacks.passthroughType                       = ATA_PASSTHROUGH_SAT;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        device->drive_info.passThroughHacks.turfValue                             = 33;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw6               = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noModePages                 = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 524288;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.limitedUseTPSIU               = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoSupported   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoNeedsTDIR   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength             = 130560;
-        break;
-    case 0x203C: // One Touch SSD
-    case 0x203E: // One Touch SSD
-    case 0x2013: // Expansion SSD
-    case 0x202D: // Game Drive SSD
-        // NOTE: This is a weird drive.
-        passthroughHacksSet                                                       = true;
-        device->drive_info.passThroughHacks.passthroughType                       = ATA_PASSTHROUGH_SAT;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        device->drive_info.passThroughHacks.turfValue                             = 7;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw6               = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw12              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noModePages                 = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.securityProtocolSupported   = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 524288;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.ata28BitOnly      = true;
-        device->drive_info.passThroughHacks.ataPTHacks.dmaNotSupported   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength = 0;
-        break;
-    case 0x2030: // Expansion HDD
-    case 0x2031: // Expansion HDD
-        passthroughHacksSet                                                       = true;
-        device->drive_info.passThroughHacks.passthroughType                       = ATA_PASSTHROUGH_SAT;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        device->drive_info.passThroughHacks.turfValue                             = 34;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw6               = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogSubPages               = true;
-        device->drive_info.passThroughHacks.scsiHacks.noModePages                 = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 524288;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.limitedUseTPSIU               = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoSupported   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoNeedsTDIR   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength             = 130560;
-        break;
-    case 0x2036: // Expansion HDD
-    case 0x2037: // Expansion HDD
-        passthroughHacksSet                                                       = true;
-        device->drive_info.passThroughHacks.passthroughType                       = ATA_PASSTHROUGH_SAT;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        device->drive_info.passThroughHacks.turfValue                             = 33;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw6               = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw12              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogSubPages               = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 524288;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.limitedUseTPSIU               = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoSupported   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoNeedsTDIR   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength             = 130560;
-        break;
-    case 0x204B: // FireCuda HDD
-    case 0x204C: // FireCuda HDDv
-        passthroughHacksSet                                                       = true;
-        device->drive_info.passThroughHacks.passthroughType                       = ATA_PASSTHROUGH_SAT;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        device->drive_info.passThroughHacks.turfValue                             = 34; // test one showed 3...
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw6               = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16              = true;
-        device->drive_info.passThroughHacks.scsiHacks.unitSNAvailable             = true;
-        device->drive_info.passThroughHacks.scsiHacks.noModePages                 = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogSubPages               = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 524288;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.limitedUseTPSIU               = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoSupported   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoNeedsTDIR   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength             = 130560;
-        break;
-    case 0x2060: // Game Drive PS
-        passthroughHacksSet                                                       = true;
-        device->drive_info.passThroughHacks.passthroughType                       = ATA_PASSTHROUGH_SAT;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        device->drive_info.passThroughHacks.turfValue                             = 34;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw6               = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noModePages                 = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 524288;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.limitedUseTPSIU               = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoSupported   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoNeedsTDIR   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength             = 524288;
-        break;
-    case 0x2061: // Game Drive PS
-        passthroughHacksSet                                                       = true;
-        device->drive_info.passThroughHacks.passthroughType                       = ATA_PASSTHROUGH_SAT;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        device->drive_info.passThroughHacks.turfValue                             = 34;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw6               = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noModePages                 = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.securityProtocolSupported   = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 524288;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.limitedUseTPSIU               = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoSupported   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoNeedsTDIR   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength             = 524288;
-        break;
-    case 0x2064: // Ultra Touch HDD
-        passthroughHacksSet                                                       = true;
-        device->drive_info.passThroughHacks.passthroughType                       = ATA_PASSTHROUGH_SAT;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        device->drive_info.passThroughHacks.turfValue                             = 14;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw6               = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw12              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogSubPages               = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.securityProtocolSupported   = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 524288;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoSupported   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoNeedsTDIR   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength             = 524288;
-        break;
-    case 0x2065: // Ultra Touch HDD
-        passthroughHacksSet                                 = true;
-        device->drive_info.passThroughHacks.passthroughType = ATA_PASSTHROUGH_SAT;
-        // device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        // device->drive_info.passThroughHacks.turfValue                             = 34;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw6               = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw12              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogSubPages               = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.securityProtocolSupported   = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 524288;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoSupported   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoNeedsTDIR   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength             = 524288;
-        break;
-    case 0x207B: // Ultra Touch SSD
-        // very similar to 0x207C, but slightly different firmware capabilities
-        passthroughHacksSet                                                       = true;
-        device->drive_info.passThroughHacks.passthroughType                       = ATA_PASSTHROUGH_SAT;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        device->drive_info.passThroughHacks.turfValue                             = 15;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw6               = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw12              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.securityProtocolSupported   = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 524288;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.limitedUseTPSIU               = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable = true;
-        device->drive_info.passThroughHacks.ataPTHacks.dmaNotSupported               = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength =
-            512; // NOTE: Test failed with zero, but setting 512 for single sectors
-        break;
-    case 0x207C: // Ultra Touch SSD
-        passthroughHacksSet                                                       = true;
-        device->drive_info.passThroughHacks.passthroughType                       = ATA_PASSTHROUGH_SAT;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        device->drive_info.passThroughHacks.turfValue                             = 15;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw6               = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw12              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogSubPages               = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.securityProtocolSupported   = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 524288;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.limitedUseTPSIU               = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable = true;
-        device->drive_info.passThroughHacks.ataPTHacks.dmaNotSupported               = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength =
-            512; // NOTE: Test failed with zero, but setting 512 for single sectors
-        break;
-    case 0x2088: // Firecuda eSSD
-        device->drive_info.passThroughHacks.passthroughType                     = NVME_PASSTHROUGH_REALTEK;
-        passthroughHacksSet                                                     = true;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure = true;
-        device->drive_info.passThroughHacks.turfValue                           = 34;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available       = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw6             = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10            = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw12            = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16            = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogPages                = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogSubPages             = true;
-        device->drive_info.passThroughHacks.scsiHacks.noModeSubPages =
-            true; // this supports some mode pages, but unable to test for subpages, so considering them not
-                  // supported at this time -TJE
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        // NOTE: Security protocol is supported according to online web page. I do not have a device supporting
-        // security to test against at this time to see if INC512 is needed/required -TJE
-        device->drive_info.passThroughHacks.scsiHacks.securityProtocolSupported = true;
-        // device->drive_info.passThroughHacks.scsiHacks.securityProtocolWithInc512 = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength = 524288;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        // Check condition will always return RTFRs, HOWEVER on data transfers it returns empty data. Seems like
-        // a device bug. Only use check condition for non-data commands-TJE NOTE: It may be interesting to try
-        // an SCT command (write log) to see how check condition works, but at least with reads, this is a no-go
-        device->drive_info.passThroughHacks.scsiHacks.noSATVPDPage = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysUseTPSIUForSATPassthrough =
-            true; // seems to make no difference whether this is used or not. Can switch this to "limited use"
-                  // if we need to
-        device->drive_info.passThroughHacks.ataPTHacks.singleSectorPIOOnly = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength   = 4096;
-        device->drive_info.passThroughHacks.ataPTHacks.possilbyEmulatedNVMe =
-            true; // no way to tell at this point. Will need to make full determination in the fill_ATA_Info
-                  // function
-        device->drive_info.passThroughHacks.ataPTHacks.noMultipleModeCommands =
-            true; // probably not needed, but after what I saw testing this, it can't hurt to set this
-        // even though this product is only using NVMe drives, if the bridge had a SATA drive attached it would
-        // work, so leaving the above hacks in place.
-        device->drive_info.passThroughHacks.nvmePTHacks.maxTransferLength =
-            262144; // 256KiB according to documentation.
-        break;
-    case 0x208C: // Basic SSD
-    case 0x208E:
-        passthroughHacksSet                                                       = true;
-        device->drive_info.passThroughHacks.passthroughType                       = ATA_PASSTHROUGH_SAT;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        device->drive_info.passThroughHacks.turfValue                             = 34;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw6               = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw12              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noModePages                 = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.securityProtocolSupported   = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 524288;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.ata28BitOnly      = true;
-        device->drive_info.passThroughHacks.ataPTHacks.dmaNotSupported   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength = 0;
-        break;
-    case 0x208F: // Expansion Free
-        passthroughHacksSet                                                       = true;
-        device->drive_info.passThroughHacks.passthroughType                       = ATA_PASSTHROUGH_SAT;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        device->drive_info.passThroughHacks.turfValue                             = 15;
-        device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw6               = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw12              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 524288;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoSupported   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoNeedsTDIR   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable = true;
-        if (device->drive_info.adapter_info.revisionValid && device->drive_info.adapter_info.revision >= 0x4203)
-        {
-            device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength = 524288;
-        }
-        else
-        {
-            device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength = 130560;
-        }
-        break;
-    case 0x20B0:
-    case 0x20B1:
-    case 0x20AE:
-    case 0x20AF:
-    case 0x2092: // Firecuda X Vault
-        passthroughHacksSet                                                       = true;
-        device->drive_info.passThroughHacks.passthroughType                       = ATA_PASSTHROUGH_SAT;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        device->drive_info.passThroughHacks.turfValue                             = 14;
-        device->drive_info.passThroughHacks.scsiHacks.noLogSubPages               = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw6               = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw12              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 524288;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoSupported   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoNeedsTDIR   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength             = 524288;
-        break;
-    case 0x20AD: // Firecuda Forge in USB mode
-        passthroughHacksSet                                                       = true;
-        device->drive_info.passThroughHacks.passthroughType                       = NVME_PASSTHROUGH_ASMEDIA;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        device->drive_info.passThroughHacks.turfValue                             = 34;
-        device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noModePages                 = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw6               = false;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw12              = false;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 524288;
-        break;
-    case 0x2100: // FreeAgent Go
-        passthroughHacksSet                                                       = true;
-        device->drive_info.passThroughHacks.passthroughType                       = ATA_PASSTHROUGH_SAT;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        device->drive_info.passThroughHacks.turfValue                             = 15;
-        device->drive_info.passThroughHacks.scsiHacks.unitSNAvailable             = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noModeSubPages              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 65536;
-        device->drive_info.passThroughHacks.ataPTHacks.smartCommandTransportWithSMARTLogCommandsOnly = true;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoSupported     = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoNeedsTDIR     = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysUseTPSIUForSATPassthrough = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength               = 65536;
-        break;
-    case 0x2101: // FreeAgent Go
-        passthroughHacksSet                                                       = true;
-        device->drive_info.passThroughHacks.passthroughType                       = ATA_PASSTHROUGH_SAT;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        device->drive_info.passThroughHacks.turfValue                             = 15;
-        device->drive_info.passThroughHacks.scsiHacks.unitSNAvailable             = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw12              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogSubPages               = true;
-        device->drive_info.passThroughHacks.scsiHacks.noModePages                 = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 65536;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysUseTPSIUForSATPassthrough = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.dmaNotSupported                 = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength               = 65536;
-        break;
-    case 0x2120: // FreeAgent Go
-        passthroughHacksSet                                                       = true;
-        device->drive_info.passThroughHacks.passthroughType                       = ATA_PASSTHROUGH_SAT;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        device->drive_info.passThroughHacks.turfValue                             = 14;
-        device->drive_info.passThroughHacks.scsiHacks.unitSNAvailable             = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw12              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noVPDPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogSubPages               = true;
-        device->drive_info.passThroughHacks.scsiHacks.noModePages                 = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 65536;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoSupported     = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoNeedsTDIR     = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysUseTPSIUForSATPassthrough = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.dmaNotSupported                 = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength               = 65536;
-        break;
-    case 0x2300: // Portable
-        passthroughHacksSet                                                       = true;
-        device->drive_info.passThroughHacks.passthroughType                       = ATA_PASSTHROUGH_SAT;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        device->drive_info.passThroughHacks.turfValue                             = 11;
-        device->drive_info.passThroughHacks.scsiHacks.unitSNAvailable             = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw12              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogSubPages               = true;
-        device->drive_info.passThroughHacks.scsiHacks.noModeSubPages              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 65536;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysUseTPSIUForSATPassthrough = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.dmaNotSupported                 = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength               = 65536;
-        break;
-    case 0x2320: // Expansion
-        passthroughHacksSet                                                       = true;
-        device->drive_info.passThroughHacks.passthroughType                       = ATA_PASSTHROUGH_SAT;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        device->drive_info.passThroughHacks.turfValue                             = 11;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw6               = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noModePages                 = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 524288;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength             = 130560;
-        break;
-    case 0x2321: // Expansion
-        passthroughHacksSet                                                       = true;
-        device->drive_info.passThroughHacks.passthroughType                       = ATA_PASSTHROUGH_SAT;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        device->drive_info.passThroughHacks.turfValue                             = 10;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noModePages                 = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 524288;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoSupported   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoNeedsTDIR   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength             = 130560;
-        break;
-    case 0x2322: // Expansion (Xbox drive uses this chip)
-        // NOTE: Need to rerun a full test someday as we don't have full confirmation on supported read
-        // commands...just assumed same as above chip for now.
-        passthroughHacksSet                                                       = true;
-        device->drive_info.passThroughHacks.passthroughType                       = ATA_PASSTHROUGH_SAT;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        device->drive_info.passThroughHacks.turfValue                             = 33;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noModePages                 = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 524288;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoSupported   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoNeedsTDIR   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength             = 130560;
-        break;
-    case 0x2330: // Portable
-        passthroughHacksSet                                                       = true;
-        device->drive_info.passThroughHacks.passthroughType                       = ATA_PASSTHROUGH_SAT;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        device->drive_info.passThroughHacks.turfValue                             = 10;
-        device->drive_info.passThroughHacks.scsiHacks.unitSNAvailable             = true;
-        device->drive_info.passThroughHacks.scsiHacks.noVPDPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noModePages                 = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 524288;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysUseTPSIUForSATPassthrough = true;
-        device->drive_info.passThroughHacks.ataPTHacks.singleSectorPIOOnly             = true;
-        device->drive_info.passThroughHacks.ataPTHacks.dmaNotSupported                 = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength               = 512;
-        break;
-    case 0x2332: // Portable
-        passthroughHacksSet                                                       = true;
-        device->drive_info.passThroughHacks.passthroughType                       = ATA_PASSTHROUGH_SAT;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        device->drive_info.passThroughHacks.turfValue                             = 6;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw6               = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw12              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noVPDPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noModePages                 = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 65536;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoSupported     = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoNeedsTDIR     = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysUseTPSIUForSATPassthrough = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.dmaNotSupported                 = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength               = 8192;
-        break;
-    case 0x2344: // portable
-        passthroughHacksSet                                                       = true;
-        device->drive_info.passThroughHacks.passthroughType                       = ATA_PASSTHROUGH_SAT;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        device->drive_info.passThroughHacks.turfValue                             = 33;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw6               = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw12              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogSubPages               = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 524288;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.limitedUseTPSIU               = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoSupported   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoNeedsTDIR   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength             = 130560;
-        break;
-    case 0x2400: // Backup
-        passthroughHacksSet                                                       = true;
-        device->drive_info.passThroughHacks.passthroughType                       = ATA_PASSTHROUGH_SAT;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        device->drive_info.passThroughHacks.turfValue                             = 10;
-        device->drive_info.passThroughHacks.scsiHacks.unitSNAvailable             = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw12              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noVPDPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogSubPages               = true;
-        device->drive_info.passThroughHacks.scsiHacks.noModeSubPages              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 65536;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysUseTPSIUForSATPassthrough = true;
-        device->drive_info.passThroughHacks.ataPTHacks.dmaNotSupported                 = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength               = 65536;
-        break;
-    case 0x2700: // BlackArmorDAS25
-        passthroughHacksSet = true;
-        // This particular bridge has lots of limitations
-        device->drive_info.passThroughHacks.passthroughType                       = ATA_PASSTHROUGH_SAT;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        device->drive_info.passThroughHacks.turfValue                             = 12;
-        device->drive_info.passThroughHacks.scsiHacks.unitSNAvailable             = true;
-        device->drive_info.passThroughHacks.scsiHacks.noVPDPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noModePages                 = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 524288;
-        device->drive_info.passThroughHacks.ataPTHacks.ata28BitOnly               = true;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysUseTPSIUForSATPassthrough               = true;
-        device->drive_info.passThroughHacks.ataPTHacks.smartCommandTransportWithSMARTLogCommandsOnly = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength                             = 131072;
-        break;
-    case 0x3000: //???
-        passthroughHacksSet                                                       = true;
-        device->drive_info.passThroughHacks.passthroughType                       = ATA_PASSTHROUGH_SAT;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        device->drive_info.passThroughHacks.turfValue                             = 16;
-        device->drive_info.passThroughHacks.scsiHacks.unitSNAvailable             = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noModePages                 = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 65536;
-        device->drive_info.passThroughHacks.ataPTHacks.smartCommandTransportWithSMARTLogCommandsOnly = true;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoSupported     = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoNeedsTDIR     = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysUseTPSIUForSATPassthrough = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength               = 65536;
-        break;
-    case 0x3001: // FreeAgent
-        passthroughHacksSet                                                       = true;
-        device->drive_info.passThroughHacks.passthroughType                       = ATA_PASSTHROUGH_SAT;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        device->drive_info.passThroughHacks.turfValue                             = 15;
-        device->drive_info.passThroughHacks.scsiHacks.unitSNAvailable             = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noModeSubPages              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 65536;
-        device->drive_info.passThroughHacks.ataPTHacks.smartCommandTransportWithSMARTLogCommandsOnly = true;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoSupported     = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoNeedsTDIR     = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysUseTPSIUForSATPassthrough = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength               = 65536;
-        break;
-    case 0x3010: // FreeAgent Pro
-        passthroughHacksSet                                                       = true;
-        device->drive_info.passThroughHacks.passthroughType                       = ATA_PASSTHROUGH_SAT;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        device->drive_info.passThroughHacks.turfValue                             = 16;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noModeSubPages              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 122880;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoSupported     = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoNeedsTDIR     = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysUseTPSIUForSATPassthrough = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength               = 122880;
-        break;
-    case 0x3300: // Desktop
-        passthroughHacksSet                                                       = true;
-        device->drive_info.passThroughHacks.passthroughType                       = ATA_PASSTHROUGH_SAT;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        device->drive_info.passThroughHacks.turfValue                             = 17;
-        device->drive_info.passThroughHacks.scsiHacks.unitSNAvailable             = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw12              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noModePages                 = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogSubPages               = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 65536;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysUseTPSIUForSATPassthrough = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.dmaNotSupported                 = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength               = 65536;
-        break;
-    case 0x3320: // Expansion Desk
-        passthroughHacksSet                                                     = true;
-        device->drive_info.passThroughHacks.passthroughType                     = ATA_PASSTHROUGH_SAT;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure = true;
-        device->drive_info.passThroughHacks.turfValue                           = 14;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available       = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw6             = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10            = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16            = true;
-        device->drive_info.passThroughHacks.scsiHacks.noModePages               = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogPages                = true;
-        device->drive_info.passThroughHacks.scsiHacks.reportSingleOpCodes       = true;
-        device->drive_info.passThroughHacks.scsiHacks.reportAllOpCodes          = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength         = 524288;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysUseTPSIUForSATPassthrough = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoSupported     = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoNeedsTDIR     = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength               = 524288;
-        break;
-    case 0x3330: // External
-        passthroughHacksSet                                                     = true;
-        device->drive_info.passThroughHacks.passthroughType                     = ATA_PASSTHROUGH_SAT;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure = true;
-        device->drive_info.passThroughHacks.turfValue                           = 11;
-        device->drive_info.passThroughHacks.scsiHacks.unitSNAvailable           = true;
-        device->drive_info.passThroughHacks.scsiHacks.noModePages               = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogSubPages             = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available       = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw6             = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10            = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw12            = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16            = true;
-        device->drive_info.passThroughHacks.scsiHacks.reportAllOpCodes          = true;
-        device->drive_info.passThroughHacks.scsiHacks.reportSingleOpCodes       = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength         = 524288;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysUseTPSIUForSATPassthrough = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.singleSectorPIOOnly             = true;
-        device->drive_info.passThroughHacks.ataPTHacks.dmaNotSupported                 = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength               = 512;
-        break;
-    case 0x3332: // External
-        // rev 0016h
-        passthroughHacksSet                                                     = true;
-        device->drive_info.passThroughHacks.passthroughType                     = ATA_PASSTHROUGH_SAT;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure = true;
-        device->drive_info.passThroughHacks.turfValue                           = 31;
-        device->drive_info.passThroughHacks.scsiHacks.noVPDPages                = true;
-        device->drive_info.passThroughHacks.scsiHacks.noModePages               = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogPages                = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available       = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw6             = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10            = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw12            = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16            = true;
-        device->drive_info.passThroughHacks.scsiHacks.reportAllOpCodes          = true;
-        device->drive_info.passThroughHacks.scsiHacks.reportSingleOpCodes       = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength         = 65536;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoSupported     = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoNeedsTDIR     = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysUseTPSIUForSATPassthrough = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.dmaNotSupported                 = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength               = 1024;
-        break;
-    case 0x3340: // Expansion+ Desk
-        passthroughHacksSet                                                       = true;
-        device->drive_info.passThroughHacks.passthroughType                       = ATA_PASSTHROUGH_SAT;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        device->drive_info.passThroughHacks.turfValue                             = 11;
-        device->drive_info.passThroughHacks.scsiHacks.noModePages                 = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw6               = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 524288;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoSupported   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoNeedsTDIR   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength             = 130560;
-        break;
-    case 0x5020: // USB 2.0 Cable
-        passthroughHacksSet                                                       = true;
-        device->drive_info.passThroughHacks.passthroughType                       = ATA_PASSTHROUGH_SAT;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        device->drive_info.passThroughHacks.turfValue                             = 16;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw12              = true;
-        device->drive_info.passThroughHacks.scsiHacks.unitSNAvailable             = true;
-        device->drive_info.passThroughHacks.scsiHacks.noModePages                 = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogSubPages               = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 524288;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoSupported     = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoNeedsTDIR     = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysUseTPSIUForSATPassthrough = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.dmaNotSupported                 = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength               = 524288;
-        break;
-    case 0x5021: // FreeAgent GoFlex
-        passthroughHacksSet                                                       = true;
-        device->drive_info.passThroughHacks.passthroughType                       = ATA_PASSTHROUGH_SAT;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        device->drive_info.passThroughHacks.turfValue                             = 14;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw12              = true;
-        device->drive_info.passThroughHacks.scsiHacks.unitSNAvailable             = true;
-        device->drive_info.passThroughHacks.scsiHacks.noVPDPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noModePages                 = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogSubPages               = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 65536;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoSupported     = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoNeedsTDIR     = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysUseTPSIUForSATPassthrough = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.dmaNotSupported                 = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength               = 65536;
-        break;
-    case 0x5030: //???
-        passthroughHacksSet                                                       = true;
-        device->drive_info.passThroughHacks.passthroughType                       = ATA_PASSTHROUGH_SAT;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        device->drive_info.passThroughHacks.turfValue                             = 16;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw6               = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noModePages                 = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.securityProtocolSupported   = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 524288;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoSupported     = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoNeedsTDIR     = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysUseTPSIUForSATPassthrough = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength               = 524288;
-        break;
-    case 0x5031: // Freeagent GoFlex.
-        passthroughHacksSet = true;
-        // This particular bridge has lots of limitations
-        device->drive_info.passThroughHacks.passthroughType                       = ATA_PASSTHROUGH_SAT;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        device->drive_info.passThroughHacks.turfValue                             = 14;
-        device->drive_info.passThroughHacks.scsiHacks.unitSNAvailable             = true;
-        device->drive_info.passThroughHacks.scsiHacks.noVPDPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noModePages                 = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 524288;
-        device->drive_info.passThroughHacks.ataPTHacks.ata28BitOnly               = true;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysUseTPSIUForSATPassthrough = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysUseDMAInsteadOfUDMA       = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength               = 65024;
-        break;
-    case 0x5060: // FreeAgent
-        // rev 155h
-        passthroughHacksSet                                                       = true;
-        device->drive_info.passThroughHacks.passthroughType                       = ATA_PASSTHROUGH_SAT;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        device->drive_info.passThroughHacks.turfValue                             = 15;
-        device->drive_info.passThroughHacks.scsiHacks.unitSNAvailable             = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw12              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noVPDPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noModePages                 = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogSubPages               = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 65536;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoSupported     = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoNeedsTDIR     = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysUseTPSIUForSATPassthrough = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.dmaNotSupported                 = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength               = 65536;
-        break;
-    case 0x5070: // FA GoFlex Desk
-        passthroughHacksSet                                                     = true;
-        device->drive_info.passThroughHacks.passthroughType                     = ATA_PASSTHROUGH_SAT;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure = true;
-        device->drive_info.passThroughHacks.turfValue                           = 15;
-        device->drive_info.passThroughHacks.scsiHacks.unitSNAvailable           = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available       = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10            = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw12            = true;
-        // device->drive_info.passThroughHacks.scsiHacks.noVPDPages = true;
-        device->drive_info.passThroughHacks.scsiHacks.noModePages                 = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogSubPages               = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 65536;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoSupported     = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoNeedsTDIR     = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysUseTPSIUForSATPassthrough = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.dmaNotSupported                 = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength               = 65536;
-        break;
-    case 0x5071: // GoFlex Desk
-        passthroughHacksSet                                                       = true;
-        device->drive_info.passThroughHacks.passthroughType                       = ATA_PASSTHROUGH_SAT;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        device->drive_info.passThroughHacks.turfValue                             = 16;
-        device->drive_info.passThroughHacks.scsiHacks.unitSNAvailable             = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw12              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noVPDPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noModePages                 = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogSubPages               = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 65536;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoSupported     = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoNeedsTDIR     = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysUseTPSIUForSATPassthrough = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.dmaNotSupported                 = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength               = 65536;
-        break;
-    case 0x50A5: // GoFlex Desk
-        passthroughHacksSet                                                     = true;
-        device->drive_info.passThroughHacks.passthroughType                     = ATA_PASSTHROUGH_SAT;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure = true;
-        device->drive_info.passThroughHacks.turfValue                           = 15;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available       = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw6             = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10            = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16            = true;
-        device->drive_info.passThroughHacks.scsiHacks.noModePages               = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogPages                = true;
-        device->drive_info.passThroughHacks.scsiHacks.reportAllOpCodes          = true;
-        device->drive_info.passThroughHacks.scsiHacks.reportSingleOpCodes       = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength         = 524288;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoSupported   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoNeedsTDIR   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable = true;
-        device->drive_info.passThroughHacks.ataPTHacks.dmaNotSupported               = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength             = 524288;
-        break;
-    case 0x50A7: // GoFlex Desk
-        passthroughHacksSet                                                     = true;
-        device->drive_info.passThroughHacks.passthroughType                     = ATA_PASSTHROUGH_SAT;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure = true;
-        device->drive_info.passThroughHacks.turfValue                           = 11;
-        device->drive_info.passThroughHacks.scsiHacks.unitSNAvailable           = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available       = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw6             = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10            = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw12            = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16            = true;
-        device->drive_info.passThroughHacks.scsiHacks.noModePages               = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogSubPages             = true;
-        device->drive_info.passThroughHacks.scsiHacks.reportAllOpCodes          = true;
-        device->drive_info.passThroughHacks.scsiHacks.reportSingleOpCodes       = true;
-        device->drive_info.passThroughHacks.scsiHacks.securityProtocolSupported = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength         = 524288;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable = true;
-        device->drive_info.passThroughHacks.ataPTHacks.dmaNotSupported               = true;
-        device->drive_info.passThroughHacks.ataPTHacks.singleSectorPIOOnly           = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength             = 512;
-        break;
-    case 0x5130: // GoFlex Cable
-        passthroughHacksSet                                                       = true;
-        device->drive_info.passThroughHacks.passthroughType                       = ATA_PASSTHROUGH_SAT;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        device->drive_info.passThroughHacks.turfValue                             = 12;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noVPDPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noModePages                 = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 65536;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoSupported     = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoNeedsTDIR     = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysUseTPSIUForSATPassthrough = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength               = 65536;
-        break;
-    case 0x5170: // USB 3.0 Cable
-        passthroughHacksSet                                                       = true;
-        device->drive_info.passThroughHacks.passthroughType                       = ATA_PASSTHROUGH_SAT;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        device->drive_info.passThroughHacks.turfValue                             = 10;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noVPDPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noModePages                 = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 524288;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoSupported     = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoNeedsTDIR     = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysUseTPSIUForSATPassthrough = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength               = 524288;
-        break;
-    case 0x6126: // D3 Station
-        passthroughHacksSet                                                       = true;
-        device->drive_info.passThroughHacks.passthroughType                       = ATA_PASSTHROUGH_SAT;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        device->drive_info.passThroughHacks.turfValue                             = 10;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw6               = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw12              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogSubPages               = true;
-        device->drive_info.passThroughHacks.scsiHacks.noModeSubPages              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 65536;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoSupported     = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoNeedsTDIR     = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysUseTPSIUForSATPassthrough = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength               = 65536;
-        break;
-    case 0x617A: // GoFlex Slim Mac
-        passthroughHacksSet                                                       = true;
-        device->drive_info.passThroughHacks.passthroughType                       = ATA_PASSTHROUGH_SAT;
-        device->drive_info.passThroughHacks.turfValue                             = 2;
-        device->drive_info.passThroughHacks.scsiHacks.unitSNAvailable             = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noVPDPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noModePages                 = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 524288;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoSupported     = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoNeedsTDIR     = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysUseTPSIUForSATPassthrough = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength               = 524288;
-        break;
-    case 0x61B5: // M3 Portable
-        // rev 1402h
-        passthroughHacksSet                                                       = true;
-        device->drive_info.passThroughHacks.passthroughType                       = ATA_PASSTHROUGH_SAT;
-        device->drive_info.passThroughHacks.turfValue                             = 11;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw6               = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogSubPages               = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 524288;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoSupported   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoNeedsTDIR   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength             = 130560;
-        break;
-    case 0xA003: // GoFlex Slim
-        passthroughHacksSet                                                       = true;
-        device->drive_info.passThroughHacks.passthroughType                       = ATA_PASSTHROUGH_SAT;
-        device->drive_info.passThroughHacks.turfValue                             = 12;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw12              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogSubPages               = true;
-        device->drive_info.passThroughHacks.scsiHacks.noModeSubPages              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 209920;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoSupported     = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoNeedsTDIR     = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysUseTPSIUForSATPassthrough = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.singleSectorPIOOnly             = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength               = 512;
-        break;
-    case 0xA013: // Backup+ RD
-        passthroughHacksSet                                                       = true;
-        device->drive_info.passThroughHacks.passthroughType                       = ATA_PASSTHROUGH_SAT;
-        device->drive_info.passThroughHacks.turfValue                             = 14;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw6               = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noModePages                 = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 65536; // some testing shows 524288
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoSupported     = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoNeedsTDIR     = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysUseTPSIUForSATPassthrough = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength = 65536; // some testing shows 524288
-        break;
-    case 0xA014: // Slim BK
-        passthroughHacksSet                                                       = true;
-        device->drive_info.passThroughHacks.passthroughType                       = ATA_PASSTHROUGH_SAT;
-        device->drive_info.passThroughHacks.turfValue                             = 3;
-        device->drive_info.passThroughHacks.scsiHacks.unitSNAvailable             = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw6               = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw12              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noVPDPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noModePages                 = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 65536;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoSupported     = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoNeedsTDIR     = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysUseTPSIUForSATPassthrough = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength               = 65536;
-        break;
-    case 0xA0A4: // GoFlex Desk
-        passthroughHacksSet                                                       = true;
-        device->drive_info.passThroughHacks.passthroughType                       = ATA_PASSTHROUGH_SAT;
-        device->drive_info.passThroughHacks.turfValue                             = 33;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw6               = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noModePages                 = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 524288;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength = 130560;
-        device->drive_info.passThroughHacks.ataPTHacks.limitedUseTPSIU   = true;
-        break;
-    case 0xA313: // Wireless
-        passthroughHacksSet                                                       = true;
-        device->drive_info.passThroughHacks.passthroughType                       = ATA_PASSTHROUGH_SAT;
-        device->drive_info.passThroughHacks.turfValue                             = 13;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw6               = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noModePages                 = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 524288;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoSupported     = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoNeedsTDIR     = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysUseTPSIUForSATPassthrough = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength               = 524288;
-        break;
-    case 0xA314: // Wireless Plus
-        passthroughHacksSet                                                       = true;
-        device->drive_info.passThroughHacks.passthroughType                       = ATA_PASSTHROUGH_SAT;
-        device->drive_info.passThroughHacks.turfValue                             = 12;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw6               = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noModePages                 = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 524288;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoSupported   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoNeedsTDIR   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength             = 130560;
-        break;
-    case 0xAB00: // Slim BK
-        passthroughHacksSet                                                       = true;
-        device->drive_info.passThroughHacks.passthroughType                       = ATA_PASSTHROUGH_SAT;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        device->drive_info.passThroughHacks.turfValue                             = 11;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw6               = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noModePages                 = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 524288;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength             = 130560;
-        break;
-    case 0xAB01: // BUP Fast SSD
-        passthroughHacksSet                                                       = true;
-        device->drive_info.passThroughHacks.passthroughType                       = ATA_PASSTHROUGH_SAT;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        device->drive_info.passThroughHacks.turfValue                             = 8;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw6               = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noModePages                 = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 524288;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoSupported   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoNeedsTDIR   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength             = 130560;
-        break;
-    case 0xAB02: // Fast
-        passthroughHacksSet                                                     = true;
-        device->drive_info.passThroughHacks.passthroughType                     = ATA_PASSTHROUGH_SAT;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure = true;
-        device->drive_info.passThroughHacks.turfValue                           = 33;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available       = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw6             = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10            = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16            = true;
-        // Hangs if sent a SCSI read with length set to 0.
-        device->drive_info.passThroughHacks.scsiHacks.noModePages                 = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 524288;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength             = 130560;
-        break;
-    case 0xAB10: // BUP Slim SL
-        // rev 938h
-        passthroughHacksSet                                                       = true;
-        device->drive_info.passThroughHacks.passthroughType                       = ATA_PASSTHROUGH_SAT;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        device->drive_info.passThroughHacks.turfValue                             = 13;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw12              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noModeSubPages              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogSubPages               = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 82944;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoSupported     = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoNeedsTDIR     = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysUseTPSIUForSATPassthrough = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.singleSectorPIOOnly             = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength               = 8192;
-        break;
-    case 0xAB20: // Backup+ SL
-        passthroughHacksSet                                                       = true;
-        device->drive_info.passThroughHacks.passthroughType                       = ATA_PASSTHROUGH_SAT;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        device->drive_info.passThroughHacks.turfValue                             = 10;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw6               = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noModePages                 = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 524288;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoSupported   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoNeedsTDIR   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength             = 130560;
-        break;
-    case 0xAB21: // Backup+ BL
-        passthroughHacksSet                                                       = true;
-        device->drive_info.passThroughHacks.passthroughType                       = ATA_PASSTHROUGH_SAT;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        device->drive_info.passThroughHacks.turfValue                             = 13;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw6               = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw12              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noModeSubPages              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogSubPages               = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 524288;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoSupported     = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoNeedsTDIR     = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysUseTPSIUForSATPassthrough = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.singleSectorPIOOnly             = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength               = 512;
-        break;
-    case 0xAB24: // BUP Slim
-        passthroughHacksSet                                                     = true;
-        device->drive_info.passThroughHacks.passthroughType                     = ATA_PASSTHROUGH_SAT;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure = true;
-        device->drive_info.passThroughHacks.turfValue                           = 33;
-        // Hangs if sent a SCSI read with length set to 0.
-        device->drive_info.passThroughHacks.scsiHacks.noModePages                 = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 524288;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoSupported   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoNeedsTDIR   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength             = 130560;
-        break;
-    case 0xAB2A: // Fast HDD
-        passthroughHacksSet                                                       = true;
-        device->drive_info.passThroughHacks.passthroughType                       = ATA_PASSTHROUGH_SAT;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        device->drive_info.passThroughHacks.turfValue                             = 33;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw6               = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noModePages                 = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 524288;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        // device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoSupported = true;//Not sure if this
-        // actually worked when the test tool pumped this result out. Off for now.
-        device->drive_info.passThroughHacks.ataPTHacks.limitedUseTPSIU               = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength             = 130560;
-        // This device has 2 HDDs in a RAID inside it.
-        // There is no known way to address each one separately.
-        // Also, for whatever reason, it is not possible to read any logs from the drive you can get identify
-        // data from. This may be a pre-production unit that was tested and other shipping products may work
-        // differently. - TJE
-        break;
-    case 0xAB31: // Backup+  Desk
-        passthroughHacksSet                                                       = true;
-        device->drive_info.passThroughHacks.passthroughType                       = ATA_PASSTHROUGH_SAT;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        device->drive_info.passThroughHacks.turfValue                             = 14;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw12              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogSubPages               = true;
-        device->drive_info.passThroughHacks.scsiHacks.noModeSubPages              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 524288;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoSupported     = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoNeedsTDIR     = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysUseTPSIUForSATPassthrough = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.singleSectorPIOOnly             = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength               = 8192;
-        break;
-    case 0xAB38: // Backup+ Hub BK
-        passthroughHacksSet                                                       = true;
-        device->drive_info.passThroughHacks.passthroughType                       = ATA_PASSTHROUGH_SAT;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        device->drive_info.passThroughHacks.turfValue                             = 34;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw6               = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noModePages                 = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 524288;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoSupported   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoNeedsTDIR   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.limitedUseTPSIU               = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength             = 524288;
-        break;
-    case 0xAA1A: // Another ID for firecuda gaming SSD.
-    case 0xAA17: // FireCuda Gaming SSD
-        // NOTE: Recommend a retest for this device to double check the hacks. Most are setup based on other
-        // ASMedia bridge chip tests.
-        passthroughHacksSet                                 = true;
-        device->drive_info.passThroughHacks.passthroughType = NVME_PASSTHROUGH_ASMEDIA;
-        set_Device_DriveType(device, NVME_DRIVE);
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure = true;
-        device->drive_info.passThroughHacks.turfValue                           = 33;
-        device->drive_info.passThroughHacks.ataPTHacks.a1NeverSupported =
-            true; // set this so in the case an ATA passthrough command is attempted, it won't try this opcode
-                  // since it can cause performance problems or crash the bridge
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noModePages                 = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 524288;
-        break;
-    case 0xAB80: // One Touch Hub
-        passthroughHacksSet                                                       = true;
-        device->drive_info.passThroughHacks.passthroughType                       = ATA_PASSTHROUGH_SAT;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        device->drive_info.passThroughHacks.turfValue                             = 34;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw6               = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noModePages                 = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.securityProtocolSupported   = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 524288;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoSupported   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoNeedsTDIR   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.limitedUseTPSIU               = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength             = 130560;
-        break;
-    case 0xAC30: // BUP Slim
-        passthroughHacksSet                                                       = true;
-        device->drive_info.passThroughHacks.passthroughType                       = ATA_PASSTHROUGH_SAT;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        device->drive_info.passThroughHacks.turfValue                             = 34;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw12              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw6               = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogSubPages               = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 524288;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoSupported   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoNeedsTDIR   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.limitedUseTPSIU               = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength             = 130560;
-        break;
-    default: // unknown
-        // setup some defaults that will most likely work for most current products
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        device->drive_info.passThroughHacks.turfValue                             = 33;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16              = true;
-        device->drive_info.passThroughHacks.scsiHacks.unitSNAvailable             = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogSubPages               = true;
-        device->drive_info.passThroughHacks.scsiHacks.noSATVPDPage                = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.securityProtocolSupported   = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 524288;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoSupported = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoNeedsTDIR = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable =
-            false; // turning this off because this causes some products to report "Invalid operation code"
-                   // instead of "invalid field in CDB"
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength = 130560;
-        break;
-    }
-    if (passthroughHacksSet)
-    {
-        device->drive_info.passThroughHacks.scsiHacks.noSATVPDPage = true;
-    }
-    return passthroughHacksSet;
-}
 
-// This function exists to make it easy to set the same settings for other USB vendor ID's that
-// used this chip (Example: LaCie)
-M_PARAM_RW(1)
-static bool set_Sunplus_Hacks(tDevice* M_NULLABLE device)
-{
-    bool passthroughHacksSet = false;
-    if (device != M_NULLPTR)
-    {
-        device->drive_info.passThroughHacks.passthroughType                       = ATA_PASSTHROUGH_SUNPLUS;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        device->drive_info.passThroughHacks.turfValue                             = 6;
-        device->drive_info.passThroughHacks.scsiHacks.noVPDPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw6               = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noModePages                 = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 65536;
-        device->drive_info.passThroughHacks.scsiHacks.preSCSI2InqData             = true;
-        // device->drive_info.passThroughHacks.scsiHacks.scsiInq.productIDOffset = 8;
-        // device->drive_info.passThroughHacks.scsiHacks.scsiInq.productIDLength = 28;
-        device->drive_info.passThroughHacks.ataPTHacks.dmaNotSupported = true;
-        // device->drive_info.passThroughHacks.ataPTHacks.noMultipleModeCommands = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength = 65536;
-        passthroughHacksSet                                              = true;
-    }
-    return passthroughHacksSet;
-}
-
-M_NONNULL_PARAM_LIST(1)
-M_PARAM_RW(1)
-static bool set_LaCie_USB_Hacks_By_PID(tDevice* device)
-{
-    bool passthroughHacksSet = false;
-    switch (device->drive_info.adapter_info.productID)
-    {
-    case 0x0951:
-    case 0x1019:
-    case 0x101D:
-    case 0x1021:
-    case 0x102A:
-        passthroughHacksSet = set_JMicron_Legacy_PT_Hacks(device);
-        break;
-    case 0x1010:
-        passthroughHacksSet = set_Sunplus_Hacks(device);
-        break;
-    case 0x1043: // blade runner (product ID shows this too)
-        passthroughHacksSet = true;
-        // TODO: This may use some old vendor unique passthrough to get ATA drive info, but haven't figured it
-        // out yet - TJE
-        device->drive_info.passThroughHacks.passthroughType                       = PASSTHROUGH_NONE;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        device->drive_info.passThroughHacks.turfValue                             = 10;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw6               = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noVPDPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noModePages                 = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 524288;
-        break;
-    case 0x1053: // Porsche
-        // surprisingly this one can handle zero length read/write correctly.
-        passthroughHacksSet                                                       = true;
-        device->drive_info.passThroughHacks.passthroughType                       = ATA_PASSTHROUGH_SAT;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        device->drive_info.passThroughHacks.turfValue                             = 15;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noVPDPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noModePages                 = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 524288;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoSupported     = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoNeedsTDIR     = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseIgnoreExtendBit   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysUseTPSIUForSATPassthrough = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength               = 524288;
-        break;
-    case 0x1064: // RuggedKey
-        // One other note: For some reason, the MaxLBA that is reported is DIFFERENT between read capacty 10 and
-        // read capacity 16
-        passthroughHacksSet                                                     = true;
-        device->drive_info.passThroughHacks.passthroughType                     = PASSTHROUGH_NONE;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure = true;
-        device->drive_info.passThroughHacks.turfValue                           = 13;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available       = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw6             = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10            = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw12            = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16            = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogPages                = true;
-        device->drive_info.passThroughHacks.scsiHacks.reportAllOpCodes          = true;
-        device->drive_info.passThroughHacks.scsiHacks.reportSingleOpCodes       = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength         = 524288;
-        break;
-    case 0x1065: //
-        passthroughHacksSet                                                       = true;
-        device->drive_info.passThroughHacks.passthroughType                       = ATA_PASSTHROUGH_SAT;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        device->drive_info.passThroughHacks.turfValue                             = 13;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noVPDPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noModePages                 = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 65536;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoSupported     = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoNeedsTDIR     = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysUseTPSIUForSATPassthrough = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength               = 65536;
-        break;
-    case 0x1072: // Fuel
-        passthroughHacksSet                                                       = true;
-        device->drive_info.passThroughHacks.passthroughType                       = ATA_PASSTHROUGH_SAT;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        device->drive_info.passThroughHacks.turfValue                             = 33;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw6               = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noModePages                 = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 524288;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoSupported   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoNeedsTDIR   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength             = 130560;
-        break;
-    case 0x1091: // Rugged USB-C
-        passthroughHacksSet                                                       = true;
-        device->drive_info.passThroughHacks.passthroughType                       = ATA_PASSTHROUGH_SAT;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        device->drive_info.passThroughHacks.turfValue                             = 11;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw6               = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noModePages                 = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 524288;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoSupported   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoNeedsTDIR   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength             = 130560;
-        break;
-    case 0x10CD: // Rugged SSD
-        passthroughHacksSet                                                     = true;
-        device->drive_info.passThroughHacks.passthroughType                     = NVME_PASSTHROUGH_JMICRON;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure = true;
-        device->drive_info.passThroughHacks.turfValue                           = 13;
-        device->drive_info.passThroughHacks.ataPTHacks.a1NeverSupported =
-            true; // set this so in the case an ATA passthrough command is attempted, it won't try this opcode
-                  // since it can cause performance problems or crash the bridge
-        set_Device_DriveType(device, NVME_DRIVE);
-        device->drive_info.passThroughHacks.scsiHacks.securityProtocolSupported   = true;
-        device->drive_info.passThroughHacks.scsiHacks.securityProtocolWithInc512  = false;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw6               = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw12              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogSubPages               = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 524288;
-        // NOTE: Add max passthrough transfer length hack set to 65536
-        break;
-    case 0x10EE: // Mobile SSD
-    case 0x10EF: // Mobile SSD
-        // NOTE: This is a weird drive
-        passthroughHacksSet                                                       = true;
-        device->drive_info.passThroughHacks.passthroughType                       = ATA_PASSTHROUGH_SAT;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        device->drive_info.passThroughHacks.turfValue                             = 7;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw6               = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw12              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noModePages                 = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.securityProtocolSupported   = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 524288;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.ata28BitOnly      = true;
-        device->drive_info.passThroughHacks.ataPTHacks.dmaNotSupported   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength = 0;
-        break;
-    case 0x113B: // Rugged SSD4
-        // NOTE: This is a weird drive.
-        passthroughHacksSet                                                       = true;
-        device->drive_info.passThroughHacks.passthroughType                       = ATA_PASSTHROUGH_SAT;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        device->drive_info.passThroughHacks.turfValue                             = 7;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw6               = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw12              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.securityProtocolSupported   = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 524288;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.ata28BitOnly                  = true;
-        device->drive_info.passThroughHacks.ataPTHacks.dmaNotSupported               = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength             = 0;
-        device->drive_info.passThroughHacks.ataPTHacks.smartEnabled                  = true;
-        break;
-    case 0x1105: // Mobile Drive
-    case 0x1106: // Mobile Drive
-    case 0x1107: // Mobile Secure
-        // oddly I cannot get a security protocol in command to work on this device (1107) despite how it is
-        // marketted. May need to recheck this in the future in case this was a mislabbelled drive
-        passthroughHacksSet                                                       = true;
-        device->drive_info.passThroughHacks.passthroughType                       = ATA_PASSTHROUGH_SAT;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        device->drive_info.passThroughHacks.turfValue                             = 34;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw6               = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noModePages                 = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 524288;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoSupported   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoNeedsTDIR   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.limitedUseTPSIU               = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength             = 130560;
-        break;
-    case 0x1120:
-    case 0x1131:
-    case 0x1132: // LaCie Rugged Mini SSD
-        // NOTE: Only ATA passthrough for Identify and SMART are available.
-        passthroughHacksSet                                                     = true;
-        device->drive_info.passThroughHacks.passthroughType                     = ATA_PASSTHROUGH_SAT;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure = true;
-        device->drive_info.passThroughHacks.turfValue                           = 15;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available       = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw6             = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10            = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw12            = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16            = true;
-        // mode pages are supported, but sometimes it returns an incorrect page
-        device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.securityProtocolSupported   = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 524288;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.limitedUseTPSIU               = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable = true;
-        device->drive_info.passThroughHacks.ataPTHacks.dmaNotSupported =
-            true; // This probably has more to do with only supporting Identify and SMART commands
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength =
-            512; // setting single sectors since this only does ID and SMART
-        break;
-    default:
-        // setup some defaults that will most likely work for most current products
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        device->drive_info.passThroughHacks.turfValue                             = 33;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16              = true;
-        device->drive_info.passThroughHacks.scsiHacks.unitSNAvailable             = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogSubPages               = true;
-        device->drive_info.passThroughHacks.scsiHacks.noSATVPDPage                = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.securityProtocolSupported   = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 524288;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoSupported   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoNeedsTDIR   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable = false;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength             = 130560;
-        break;
-    }
-    return passthroughHacksSet;
-}
-
-M_NONNULL_PARAM_LIST(1)
-M_PARAM_RW(1)
-static bool set_Maxtor_USB_Hacks_By_PID(tDevice* M_NONNULL device)
-{
-    bool passthroughHacksSet = false;
-    switch (device->drive_info.adapter_info.productID)
-    {
-    case 0x5020: // 5000DV
-        passthroughHacksSet                                                       = true;
-        device->drive_info.passThroughHacks.passthroughType                       = PASSTHROUGH_NONE;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        device->drive_info.passThroughHacks.turfValue                             = 13;
-        device->drive_info.passThroughHacks.scsiHacks.preSCSI2InqData             = true;
-        device->drive_info.passThroughHacks.scsiHacks.scsiInq.vendorIDOffset      = 8;
-        device->drive_info.passThroughHacks.scsiHacks.scsiInq.vendorIDLength      = 8;
-        device->drive_info.passThroughHacks.scsiHacks.scsiInq.productIDOffset     = 16;
-        device->drive_info.passThroughHacks.scsiHacks.scsiInq.productIDLength     = 16;
-        device->drive_info.passThroughHacks.scsiHacks.scsiInq.productRevOffset    = 32;
-        device->drive_info.passThroughHacks.scsiHacks.scsiInq.productRevLength    = 3;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        // device->drive_info.passThroughHacks.scsiHacks.maxTransferLength = 65536; //Unable to get a good test
-        // result on this, so this is currently commented out. - TJE
-        break;
-    case 0x7310: // OneTouch
-        // rev 0122h
-        passthroughHacksSet                                                     = true;
-        device->drive_info.passThroughHacks.passthroughType                     = ATA_PASSTHROUGH_SAT;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure = true;
-        device->drive_info.passThroughHacks.turfValue                           = 10;
-        device->drive_info.passThroughHacks.scsiHacks.unitSNAvailable           = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available       = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw6             = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10            = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw12            = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16            = true;
-        device->drive_info.passThroughHacks.scsiHacks.noVPDPages                = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogSubPages             = true;
-        device->drive_info.passThroughHacks.scsiHacks.noModeSubPages            = true;
-        device->drive_info.passThroughHacks.scsiHacks.reportAllOpCodes          = true;
-        device->drive_info.passThroughHacks.scsiHacks.reportSingleOpCodes       = true;
-        device->drive_info.passThroughHacks.scsiHacks.securityProtocolSupported = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength         = 65536;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysUseTPSIUForSATPassthrough = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength               = 65536;
-        break;
-    case 0x7410: // Basics Desktop
-        passthroughHacksSet                                                       = true;
-        device->drive_info.passThroughHacks.passthroughType                       = ATA_PASSTHROUGH_SAT;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        device->drive_info.passThroughHacks.turfValue                             = 13;
-        device->drive_info.passThroughHacks.scsiHacks.unitSNAvailable             = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw12              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noModeSubPages              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogSubPages               = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 65536;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysUseTPSIUForSATPassthrough = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.dmaNotSupported                 = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength               = 65536;
-        break;
-    case 0x7550: // BlackArmor
-        passthroughHacksSet                                                       = true;
-        device->drive_info.passThroughHacks.passthroughType                       = ATA_PASSTHROUGH_SAT;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        device->drive_info.passThroughHacks.turfValue                             = 15;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noModeSubPages              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 65536;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoSupported   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoNeedsTDIR   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable = true;
-        device->drive_info.passThroughHacks.ataPTHacks.singleSectorPIOOnly           = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength             = 65536;
-        break;
-    default: // unknown
-        break;
-    }
-    return passthroughHacksSet;
-}
-
-M_PARAM_RW(1)
-bool set_JMicron_Legacy_PT_Hacks(tDevice* M_NONNULL device)
-{
-    bool passthroughHacksSet = false;
-
-    if (device != M_NULLPTR)
-    {
-        device->drive_info.passThroughHacks.passthroughType         = ATA_PASSTHROUGH_JMICRON;
-        passthroughHacksSet                                         = true;
-        device->drive_info.passThroughHacks.ataPTHacks.ata28BitOnly = true;
-        device->drive_info.passThroughHacks.ataPTHacks.smartCommandTransportWithSMARTLogCommandsOnly = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength                             = 65024;
-        device->drive_info.passThroughHacks.ataPTHacks.noMultipleModeCommands                        = true;
-        // https://github.com/Seagate/openSeaChest/issues/197#issuecomment-3008133785
-        // output after implementing support shows DMA mode commands working from the automated test.
-        // odd that ATA passthrough is 1 sector less than 65536 in the testing.
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noVPDPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noSATVPDPage                = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogSubPages               = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.preSCSI2InqData             = true;
-        device->drive_info.passThroughHacks.scsiHacks.scsiInq.productIDOffset     = 8;
-        device->drive_info.passThroughHacks.scsiHacks.scsiInq.productIDOffset     = 24;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = UINT16_MAX;
-        device->drive_info.passThroughHacks.turfValue                             = 13;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-    }
-
-    return passthroughHacksSet;
-}
-
-M_NONNULL_PARAM_LIST(1)
-M_PARAM_RW(1)
-static bool set_JMicon_USB_Hacks_By_PID(tDevice* device)
-{
-    bool passthroughHacksSet = false;
-    switch (device->drive_info.adapter_info.productID)
-    {
-    case 0x0539:
-        if (device->drive_info.adapter_info.revision == 0x0100)
-        {
-            passthroughHacksSet = set_JMicron_Legacy_PT_Hacks(device);
-        }
-        else
-        {
-            // SAT in newer revisions, but leave the retry just in case - TJE
-            // NOTE: These settings are not tested, but best guesses with what
-            // is seen on other JMicron adapters
-            device->drive_info.passThroughHacks.passthroughType                       = ATA_PASSTHROUGH_SAT;
-            passthroughHacksSet                                                       = true;
-            device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-            device->drive_info.passThroughHacks.turfValue                             = 14;
-            device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-            device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-            device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16              = true;
-            device->drive_info.passThroughHacks.scsiHacks.noVPDPages                  = true;
-            device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-            device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-            device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 65536;
-            // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-            device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoSupported     = true;
-            device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoNeedsTDIR     = true;
-            device->drive_info.passThroughHacks.ataPTHacks.alwaysUseTPSIUForSATPassthrough = true;
-            device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable   = true;
-            device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength               = 65536;
-            device->drive_info.passThroughHacks.ataPTHacks.retryWithJMicronPT              = true;
-        }
-        break;
-    case 0x0551: // USB 3.0 to SATA/PATA adapter
-        device->drive_info.passThroughHacks.passthroughType                       = ATA_PASSTHROUGH_SAT;
-        passthroughHacksSet                                                       = true;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        device->drive_info.passThroughHacks.turfValue                             = 14;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw12              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noVPDPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 512512;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoSupported     = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoNeedsTDIR     = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysUseTPSIUForSATPassthrough = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength               = 130560;
-        device->drive_info.passThroughHacks.ataPTHacks.retryWithJMicronPT              = true;
-        break;
-    case 0x0562: // USB to NVMe adapter
-        // Rev 204h
-        passthroughHacksSet                                                     = true;
-        device->drive_info.passThroughHacks.passthroughType                     = NVME_PASSTHROUGH_JMICRON;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure = true;
-        device->drive_info.passThroughHacks.turfValue                           = 33;
-        device->drive_info.passThroughHacks.ataPTHacks.a1NeverSupported =
-            true; // set this so in the case an ATA passthrough command is attempted, it won't try this opcode
-                  // since it can cause performance problems or crash the bridge
-        set_Device_DriveType(device, NVME_DRIVE);
-        device->drive_info.passThroughHacks.scsiHacks.securityProtocolSupported   = true;
-        device->drive_info.passThroughHacks.scsiHacks.securityProtocolWithInc512  = false;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw6               = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw12              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogSubPages               = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 524288;
-        device->drive_info.passThroughHacks.nvmePTHacks.maxTransferLength         = 65536;
-        break;
-    case 0x0567: // Github user reported USB to SATA adapter
-        // rev 0x05h
-        passthroughHacksSet                                                     = true;
-        device->drive_info.passThroughHacks.passthroughType                     = ATA_PASSTHROUGH_SAT;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure = true;
-        device->drive_info.passThroughHacks.turfValue                           = 11;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available       = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw6             = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10            = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw12            = false;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16            = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogPages                = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogSubPages             = true;
-        device->drive_info.passThroughHacks.scsiHacks.noModeSubPages            = true;
-        device->drive_info.passThroughHacks.scsiHacks.reportAllOpCodes          = true; // this may need better
-                                                                                        // validation
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength              = 1048576;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoSupported   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoNeedsTDIR   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseIgnoreExtendBit = true;
-        device->drive_info.passThroughHacks.ataPTHacks.disableCheckCondition =
-            true; // this does not crash the bridge, just useless as it's empty...just setting this as well for
-                  // consistency since return reponse info works.
-        device->drive_info.passThroughHacks.ataPTHacks.checkConditionEmpty             = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysUseTPSIUForSATPassthrough = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength               = 130560;
-        break;
-    case 0x0583: // USB to NVMe adapter
-        // Rev 205h
-        passthroughHacksSet                                                     = true;
-        device->drive_info.passThroughHacks.passthroughType                     = NVME_PASSTHROUGH_JMICRON;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure = true;
-        device->drive_info.passThroughHacks.turfValue                           = 33;
-        device->drive_info.passThroughHacks.ataPTHacks.a1NeverSupported =
-            true; // set this so in the case an ATA passthrough command is attempted, it won't try this opcode
-                  // since it can cause performance problems or crash the bridge
-        set_Device_DriveType(device, NVME_DRIVE);
-        device->drive_info.passThroughHacks.scsiHacks.securityProtocolSupported   = true;
-        device->drive_info.passThroughHacks.scsiHacks.securityProtocolWithInc512  = false;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw6               = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw12              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogSubPages               = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 524288;
-        device->drive_info.passThroughHacks.nvmePTHacks.maxTransferLength         = 65536;
-        break;
-    case 0x2329:
-    case 0x2352:
-    case 0x2336:
-    case 0x2337:
-    case 0x2509:
-    case 0x2566:
-        // assuming these both use older JMicron passthrough only at this time - TJE
-        passthroughHacksSet = set_JMicron_Legacy_PT_Hacks(device);
-        break;
-    case 0x2338: // Sabrent USB 2.0 to SATA/PATA. Only tested SATA.
-        // NOTE: Some versions of this chip will NOT do SAT passthrough and use JMicron's older
-        //       vendor unique passthrough
-        device->drive_info.passThroughHacks.passthroughType                       = ATA_PASSTHROUGH_SAT;
-        passthroughHacksSet                                                       = true;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        device->drive_info.passThroughHacks.turfValue                             = 13;
-        device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 122880;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoSupported     = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoNeedsTDIR     = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysUseTPSIUForSATPassthrough = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength               = 122880;
-        device->drive_info.passThroughHacks.ataPTHacks.retryWithJMicronPT              = true;
-        break;
-    case 0x2339: // MiniD2 - NOTE: This has custom firmware. If other things use this chip, additional product
-                 // verification will be necessary.
-        device->drive_info.passThroughHacks.passthroughType                       = ATA_PASSTHROUGH_SAT;
-        passthroughHacksSet                                                       = true;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        device->drive_info.passThroughHacks.turfValue                             = 13;
-        device->drive_info.passThroughHacks.scsiHacks.unitSNAvailable             = true;
-        device->drive_info.passThroughHacks.scsiHacks.noVPDPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.securityProtocolSupported   = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 65536;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoSupported     = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoNeedsTDIR     = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysUseTPSIUForSATPassthrough = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength               = 65536;
-        device->drive_info.passThroughHacks.ataPTHacks.retryWithJMicronPT              = true;
-        break;
-    case 0x2567: // USB3 to SATA adapter box
-        device->drive_info.passThroughHacks.passthroughType                       = ATA_PASSTHROUGH_SAT;
-        passthroughHacksSet                                                       = true;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        device->drive_info.passThroughHacks.turfValue                             = 34;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw6               = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.securityProtocolSupported   = true;
-        device->drive_info.passThroughHacks.scsiHacks.securityProtocolWithInc512  = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 524288;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoSupported   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoNeedsTDIR   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseIgnoreExtendBit = true;
-        // device->drive_info.passThroughHacks.ataPTHacks.alwaysUseTPSIUForSATPassthrough = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength = 130560;
-        break;
-    default: // unknown
-        // set this flag by default due to some devices supporting SAT or legacy passthrough with no way to
-        // tell other than a retry.
-        device->drive_info.passThroughHacks.ataPTHacks.retryWithJMicronPT = true;
-        break;
-    }
-    return passthroughHacksSet;
-}
-
-M_NONNULL_PARAM_LIST(1)
-M_PARAM_RW(1)
-static bool set_ASMedia_USB_Hacks_By_PID(tDevice* M_NONNULL device)
-{
-    bool passthroughHacksSet = false;
-    switch (device->drive_info.adapter_info.productID)
-    {
-    case 0x2362: // USB to NVMe adapter
-        // Tested 3 adapters. All report the exact same USB level information, but do in fact work differently
-        // (slightly) The  difference seems to be only noticable in Inquiry Data
-        // 1. PID: "ASM236X NVME" could use mode sense 6 and read 6 commands
-        // 2. PID: "USB3.1 TO NVME" could NOT do these commands. So setting the lowest common set of rules.
-        // If there are other ASMedia chips that vary in capabilities, then may need to adjust what is done in
-        // here, or add a hack to check INQ data to finish setting up remaining hacks
-        passthroughHacksSet                                 = true;
-        device->drive_info.passThroughHacks.passthroughType = NVME_PASSTHROUGH_ASMEDIA_BASIC;
-        set_Device_DriveType(device, NVME_DRIVE);
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure = true;
-        device->drive_info.passThroughHacks.turfValue                           = 33;
-        device->drive_info.passThroughHacks.ataPTHacks.a1NeverSupported =
-            true; // set this so in the case an ATA passthrough command is attempted, it won't try this opcode
-                  // since it can cause performance problems or crash the bridge
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available                        = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10                             = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16                             = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogPages                                 = true;
-        device->drive_info.passThroughHacks.scsiHacks.noModePages                                = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations                = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength                          = 524288;
-        device->drive_info.passThroughHacks.nvmePTHacks.limitedPassthroughCapabilities           = true;
-        device->drive_info.passThroughHacks.nvmePTHacks.limitedCommandsSupported.getLogPage      = true;
-        device->drive_info.passThroughHacks.nvmePTHacks.limitedCommandsSupported.identifyGeneric = true;
-        break;
-    case 0x5106: // Seen in ThermalTake BlackX 5G
-        // Results are for revision 0001h
-        // Does not seem to handle drives with a 4k logical sector size well.
-        // 7/29/2021 - retested manually. TPSIU seems to work better only for identify. UDMA mode definitely
-        // doesn't work.
-        //             but DMA mode works fine. Remaining hacks seem appropriate overall
-        device->drive_info.passThroughHacks.passthroughType                     = ATA_PASSTHROUGH_SAT;
-        passthroughHacksSet                                                     = true;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure = true;
-        device->drive_info.passThroughHacks.turfValue                           = 15;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available       = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw6             = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10            = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16            = true;
-        device->drive_info.passThroughHacks.scsiHacks.noModePages               = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogPages                = true;
-        device->drive_info.passThroughHacks.scsiHacks.reportAllOpCodes          = true;
-        device->drive_info.passThroughHacks.scsiHacks.reportSingleOpCodes       = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength =
-            122880; // This seems to vary with each time this device is tested
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.limitedUseTPSIU               = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoSupported   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoNeedsTDIR   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable = true;
-        device->drive_info.passThroughHacks.ataPTHacks.smartCommandTransportWithSMARTLogCommandsOnly =
-            true; // NOTE: Can use PIO read log ext just fine, but DMA is the problem. THis still works with
-                  // SMART though, but a future hack may be needed.-TJE
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysUseDMAInsteadOfUDMA = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength         = 524288;
-        break;
-    case 0x55AA: // ASMT 2105
-        device->drive_info.passThroughHacks.passthroughType                       = ATA_PASSTHROUGH_SAT;
-        passthroughHacksSet                                                       = true;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        device->drive_info.passThroughHacks.turfValue                             = 14;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw6               = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noModePages                 = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 524288;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoSupported   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoNeedsTDIR   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength             = 130560;
-        break;
-    default: // unknown
-        break;
-    }
-    return passthroughHacksSet;
-}
-
-M_NONNULL_PARAM_LIST(1)
-M_PARAM_RW(1)
-static bool set_Realtek_USB_Hacks_By_PID(tDevice* M_NONNULL device)
-{
-    bool passthroughHacksSet = false;
-    switch (device->drive_info.adapter_info.productID)
-    {
-    case 0x9210: // USB to SATA OR USB to NVMe
-        // This chip is interesting.
-        // SATA rules are straight forward.
-        // When using with an NVMe device, the same SCSI rules apply, however it will also respond to SAT ATA
-        // identify with NVMe MN, SN, FW being returned, but nothing else is valid. So somehow this needs to set
-        // a "possibly NVMe" flag somewhere. this is being setup as through it is an ATA drive for now since
-        // there is not other good way to figure out what it is at this point.
-        device->drive_info.passThroughHacks.passthroughType                     = ATA_PASSTHROUGH_SAT;
-        passthroughHacksSet                                                     = true;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure = true;
-        device->drive_info.passThroughHacks.turfValue                           = 34;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available       = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw6             = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10            = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw12            = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16            = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogPages                = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogSubPages             = true;
-        device->drive_info.passThroughHacks.scsiHacks.noModeSubPages =
-            true; // this supports some mode pages, but unable to test for subpages, so considering them not
-                  // supported at this time -TJE
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        // NOTE: Security protocol is supported according to online web page. I do not have a device supporting
-        // security to test against at this time to see if INC512 is needed/required -TJE
-        device->drive_info.passThroughHacks.scsiHacks.securityProtocolSupported = true;
-        // device->drive_info.passThroughHacks.scsiHacks.securityProtocolWithInc512 = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength = 524288;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        // Check condition will always return RTFRs, HOWEVER on data transfers it returns empty data. Seems like
-        // a device bug. Only use check condition for non-data commands-TJE NOTE: It may be interesting to try
-        // an SCT command (write log) to see how check condition works, but at least with reads, this is a no-go
-        device->drive_info.passThroughHacks.scsiHacks.noSATVPDPage = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysUseTPSIUForSATPassthrough =
-            true; // seems to make no difference whether this is used or not. Can switch this to "limited use"
-                  // if we need to
-        device->drive_info.passThroughHacks.ataPTHacks.singleSectorPIOOnly = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength   = 4096;
-        device->drive_info.passThroughHacks.ataPTHacks.possilbyEmulatedNVMe =
-            true; // no way to tell at this point. Will need to make full determination in the fill_ATA_Info
-                  // function
-        device->drive_info.passThroughHacks.ataPTHacks.knownRealtekUSB =
-            true; // this is an actual Realtek bridge, so the Realtek NVMe passthrough discovery is safe to try
-        device->drive_info.passThroughHacks.ataPTHacks.noMultipleModeCommands =
-            true; // probably not needed, but after what I saw testing this, it can't hurt to set this
-        break;
-    default: // unknown;
-        break;
-    }
-    return passthroughHacksSet;
-}
-
-M_NONNULL_PARAM_LIST(1)
-M_PARAM_RW(1)
-static bool set_Samsung_USB_Hacks_By_PID(tDevice* device)
-{
-    bool passthroughHacksSet = false;
-    switch (device->drive_info.adapter_info.productID)
-    {
-    case 0x1F05: // S2 Portable
-        // based on revision 0000h
-        passthroughHacksSet                                 = true;
-        device->drive_info.passThroughHacks.passthroughType = ATA_PASSTHROUGH_SAT;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoSupported                   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoNeedsTDIR                   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseIgnoreExtendBit                 = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysUseTPSIUForSATPassthrough               = true;
-        device->drive_info.passThroughHacks.ataPTHacks.smartCommandTransportWithSMARTLogCommandsOnly = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength                             = 65536; // Bytes
-        // set SCSI hacks
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 65536; // bytes
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        device->drive_info.passThroughHacks.turfValue                             = 14;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw6               = false;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw12              = false;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16              = false;
-        device->drive_info.passThroughHacks.scsiHacks.noVPDPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.preSCSI2InqData             = true;
-        device->drive_info.passThroughHacks.scsiHacks.scsiInq.vendorIDOffset      = 8;
-        device->drive_info.passThroughHacks.scsiHacks.scsiInq.vendorIDLength      = 8;
-        device->drive_info.passThroughHacks.scsiHacks.scsiInq.productIDOffset     = 16;
-        device->drive_info.passThroughHacks.scsiHacks.scsiInq.productIDLength     = 11;
-        // Serial number is not reported in inquiry data or any other known location
-        break;
-    case 0x2F03:
-    case 0x2F06:
-        passthroughHacksSet = set_JMicron_Legacy_PT_Hacks(device);
-        break;
-    case 0x5F12: // Story Station
-        passthroughHacksSet = true;
-        // hacks based on revision 1302h. Not sure if revision level filter is needed right now
-        // Set ATA passthrough hacks
-        device->drive_info.passThroughHacks.passthroughType = ATA_PASSTHROUGH_SAT;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoSupported   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoNeedsTDIR   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseIgnoreExtendBit = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength             = 130560; // Bytes
-        // set SCSI hacks
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 524288; // bytes
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        device->drive_info.passThroughHacks.turfValue                             = 33;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw6               = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw12              = false;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.securityProtocolSupported   = true;
-        device->drive_info.passThroughHacks.scsiHacks.securityProtocolWithInc512  = true;
-        break;
-    case 0x6032:
-        passthroughHacksSet = set_JMicron_Legacy_PT_Hacks(device);
-        break;
-    case 0x6093: // S2 portable 3
-        passthroughHacksSet = true;
-        // based on revision 0100h
-        device->drive_info.passThroughHacks.passthroughType = ATA_PASSTHROUGH_SAT;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoSupported                   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoNeedsTDIR                   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysUseTPSIUForSATPassthrough               = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable                 = true;
-        device->drive_info.passThroughHacks.ataPTHacks.smartCommandTransportWithSMARTLogCommandsOnly = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength                             = 524288; // Bytes
-        // set SCSI hacks
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 524288; // bytes
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        device->drive_info.passThroughHacks.turfValue                             = 14;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw6               = false;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw12              = false;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.noModePages                 = true;
-        break;
-    case 0x61C3: // P3 Portable
-        passthroughHacksSet = true;
-        // based on revision 0E00h
-        device->drive_info.passThroughHacks.passthroughType = ATA_PASSTHROUGH_SAT;
-        // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoSupported     = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoNeedsTDIR     = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseIgnoreExtendBit   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysUseTPSIUForSATPassthrough = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength               = 523776; // Bytes
-        // set SCSI hacks
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 524288; // bytes
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        device->drive_info.passThroughHacks.turfValue                             = 16;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw6               = false;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16              = true;
-        device->drive_info.passThroughHacks.scsiHacks.noVPDPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        break;
-    default: // unknown
-        break;
-    }
-    return passthroughHacksSet;
-}
-
-M_NONNULL_PARAM_LIST(1)
-M_PARAM_RW(1)
-static bool set_Prolific_USB_Hacks_By_PID(tDevice* M_NONNULL device)
-{
-    bool passthroughHacksSet = false;
-    switch (device->drive_info.adapter_info.productID)
-    {
-    case 0x2571:
-    case 0x2771:
-    case 0x2773:
-    case 0x2775:
-        // based on revision 0000h
-        passthroughHacksSet                                 = true;
-        device->drive_info.passThroughHacks.passthroughType = ATA_PASSTHROUGH_PROLIFIC;
-        // Guessing 64K max
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength = 65536; // Bytes
-        // set SCSI hacks
-        // Guessing 64K max
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength = 65536; // bytes
-        // device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        // device->drive_info.passThroughHacks.turfValue                             = 14;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw6       = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10      = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw12      = false;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16 =
-            false; // not entirely sure, but probably not. -TJE
-        device->drive_info.passThroughHacks.scsiHacks.noVPDPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        break;
-    // TODO: Find and test these. Unknown if they support the same capabilities listed above
-    case 0x2507: // PL2507 Hi-speed USB to IDE bridge controller
-    case 0x3507: // PL3507 ATAPI6 Bridge
-        passthroughHacksSet = set_JMicron_Legacy_PT_Hacks(device);
-        // change PT type to jmicron-prolific after this function since it sets standard jmicron
-        device->drive_info.passThroughHacks.passthroughType = ATA_PASSTHROUGH_JMICRON_PROLIFIC;
-        break;
-    // case 0x2528: // USB flash drive
-    // case 0x2307: // PL2307 USB-ATAPI4 Bridge
-    // case 0x0600: // IDE Bridge
-    default: // unknown
-        break;
-    }
-    return passthroughHacksSet;
-}
-
-M_NONNULL_PARAM_LIST(1)
-M_PARAM_RW(1)
-static bool set_Cypress_USB_Hacks_By_PID(tDevice* M_NONNULL device)
-{
-    bool passthroughHacksSet = false;
-    switch (device->drive_info.adapter_info.productID)
-    {
-    case 0x6830: // CY7C68300(A|B|C) USB to ATA adapter
-    case 0x6831: // ISD-300LP
-        // based on revision 0000h
-        passthroughHacksSet                                                     = true;
-        device->drive_info.passThroughHacks.passthroughType                     = ATA_PASSTHROUGH_CYPRESS;
-        passthroughHacksSet                                                     = true;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure = true;
-        device->drive_info.passThroughHacks.turfValue                           = 6;
-        device->drive_info.passThroughHacks.scsiHacks.preSCSI2InqData           = true;
-        // device->drive_info.passThroughHacks.scsiHacks.scsiInq
-        device->drive_info.passThroughHacks.scsiHacks.noVPDPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 65536;
-        device->drive_info.passThroughHacks.ataPTHacks.ata28BitOnly               = true;
-        device->drive_info.passThroughHacks.ataPTHacks.dmaNotSupported =
-            true; // TODO: Cypress passthrough has a bit for UDMA mode, but didn't appear to work in testing.
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength = 65536;
-        break;
-    default: // unknown
-        break;
-    }
-    return passthroughHacksSet;
-}
-
-M_NONNULL_PARAM_LIST(1)
-M_PARAM_RW(1)
-static bool set_TI_USB_Hacks_By_PID(tDevice* device)
-{
-    bool passthroughHacksSet = false;
-    switch (device->drive_info.adapter_info.productID)
-    {
-    case 0x625F: // TUSB6250
-        device->drive_info.passThroughHacks.passthroughType                       = ATA_PASSTHROUGH_TI;
-        passthroughHacksSet                                                       = true;
-        device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        device->drive_info.passThroughHacks.turfValue                             = 14;
-        device->drive_info.passThroughHacks.scsiHacks.noVPDPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noModePages                 = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-        device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 65536;
-        device->drive_info.passThroughHacks.ataPTHacks.ata28BitOnly               = true;
-        device->drive_info.passThroughHacks.ataPTHacks.dmaNotSupported            = true;
-        device->drive_info.passThroughHacks.ataPTHacks.noMultipleModeCommands =
-            true; // mutliple mode commands don't work in passthrough.
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength = 65536;
-        break;
-    case 0x9261: // TUSB926x
-        device->drive_info.passThroughHacks.passthroughType = ATA_PASSTHROUGH_SAT;
-        passthroughHacksSet                                 = true;
-        // device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-        // device->drive_info.passThroughHacks.turfValue                             = 14;
-        device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable = true;
-        device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength             = 65536;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoNeedsTDIR   = true;
-        device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoSupported   = true;
-        device->drive_info.passThroughHacks.scsiHacks.cmdDTchecked                   = true;
-        device->drive_info.passThroughHacks.scsiHacks.cmdDTSupported                 = false;
-        device->drive_info.passThroughHacks.scsiHacks.noLogPages                     = true;
-        device->drive_info.passThroughHacks.scsiHacks.noLogSubPages                  = true;
-        device->drive_info.passThroughHacks.scsiHacks.noModeSubPages                 = true;
-        device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations    = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.available            = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10                 = true;
-        device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16                 = true;
-        break;
-    default: // unknown
-        break;
-    }
-    return passthroughHacksSet;
-}
-
-M_NONNULL_PARAM_LIST(1)
-M_PARAM_RW(1)
-static bool set_Sunplus_USB_Hacks_By_PID(tDevice* device)
-{
-    bool passthroughHacksSet = false;
-    switch (device->drive_info.adapter_info.productID)
-    {
-    case 0x0C05:
-    case 0x0C15:
-    case 0x0C25:
-        passthroughHacksSet = set_Sunplus_Hacks(device);
-        break;
-    default: // unknown
-        break;
-    }
-    return passthroughHacksSet;
-}
-
-static bool set_SunplusIT_USB_Hacks_By_PID(tDevice* device)
-{
-    bool passthroughHacksSet = false;
-    switch (device->drive_info.adapter_info.productID)
-    {
-    case 0x0C31:
-        passthroughHacksSet = set_Sunplus_Hacks(device);
-        break;
-    default: // unknown
-        break;
-    }
-    return passthroughHacksSet;
-}
-
-// https://usb-ids.gowdy.us/
-// http://www.linux-usb.org/usb.ids
-M_NONNULL_PARAM_LIST(1)
-M_PARAM_RW(1)
-static bool set_USB_Passthrough_Hacks_By_PID_and_VID(tDevice* device)
-{
-    bool passthroughHacksSet = false;
-    // only change the ATA Passthrough type for USB (for legacy USB bridges)
-    if (get_Device_InterfaceType(device) == USB_INTERFACE)
-    {
-        // Most USB bridges are SAT so they'll probably fall into the default cases and issue an identify command for
-        // SAT
-        switch (device->drive_info.adapter_info.vendorID)
-        {
-        case USB_Vendor_Seagate: // 0477
-            // switch (device->drive_info.adapter_info.productID)
-            //{
-            // default: //unknown
-            //     break;
-            // }
-            break;
-        case USB_Vendor_Seagate_RSS: // 0BC2
-            passthroughHacksSet = set_Seagate_USB_Hacks_By_PID(device);
-            break;
-        case USB_Vendor_LaCie: // 059F
-            passthroughHacksSet = set_LaCie_USB_Hacks_By_PID(device);
-            break;
-        case USB_Vendor_Maxtor: // 0D49
-            passthroughHacksSet = set_Maxtor_USB_Hacks_By_PID(device);
-            break;
-        case USB_Vendor_Oxford: // 0928
-            switch (device->drive_info.adapter_info.productID)
-            {
-            case 0x0008: // NOTE: This should be retested for full hacks to improve performance.
-                device->drive_info.passThroughHacks.passthroughType = ATA_PASSTHROUGH_SAT;
-                passthroughHacksSet                                 = true;
-                break;
-            default: // unknown
-                break;
-            }
-            break;
-        case USB_Vendor_Prolific: // 067B
-            passthroughHacksSet = set_Prolific_USB_Hacks_By_PID(device);
-            break;
-        case USB_Vendor_Cypress: // 04B4
-            passthroughHacksSet = set_Cypress_USB_Hacks_By_PID(device);
-            break;
-        case USB_Vendor_TI: // 0451
-            passthroughHacksSet = set_TI_USB_Hacks_By_PID(device);
-            break;
-        case USB_Vendor_4G_Systems_GmbH: // 1955
-            switch (device->drive_info.adapter_info.productID)
-            {
-            case 0x0102: // Generic Frys
-                passthroughHacksSet                                                       = true;
-                device->drive_info.passThroughHacks.passthroughType                       = ATA_PASSTHROUGH_SAT;
-                device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-                device->drive_info.passThroughHacks.turfValue                             = 17;
-                device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-                device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-                device->drive_info.passThroughHacks.scsiHacks.unitSNAvailable             = true;
-                device->drive_info.passThroughHacks.scsiHacks.noModePages                 = true;
-                device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-                device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-                device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 65536;
-                // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-                device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoSupported     = true;
-                device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoNeedsTDIR     = true;
-                device->drive_info.passThroughHacks.ataPTHacks.alwaysUseTPSIUForSATPassthrough = true;
-                device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable   = true;
-                device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength               = 65536;
-                break;
-            default: // unknown
-                break;
-            }
-            break;
-        case USB_Vendor_Initio: // 13FD
-            switch (device->drive_info.adapter_info.productID)
-            {
-            case 0x1340: // Seen in ThermalTake BlackX
-                // Results are for revision 0210h
-                // NOTE: This device doesn't allow for large LBAs, so it is limited on the SCSI read/write commands to a
-                // 32bit LBA.
-                //       Using a 12TB drive, this reports 483.72GB....so may need an additional hack at some point to
-                //       force passthrough read/write commands on a device like this.
-                device->drive_info.passThroughHacks.passthroughType                       = ATA_PASSTHROUGH_SAT;
-                passthroughHacksSet                                                       = true;
-                device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-                device->drive_info.passThroughHacks.turfValue                             = 12;
-                device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-                device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-                device->drive_info.passThroughHacks.scsiHacks.readWrite.rw12              = true;
-                device->drive_info.passThroughHacks.scsiHacks.noVPDPages                  = true;
-                device->drive_info.passThroughHacks.scsiHacks.unitSNAvailable             = true;
-                device->drive_info.passThroughHacks.scsiHacks.noModePages                 = true;
-                device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-                device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-                device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 65536;
-                if (device->drive_info.adapter_info.revision == 0x0202)
-                {
-                    device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16               = true;
-                    device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoSupported = true;
-                    device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoNeedsTDIR = true;
-                }
-                // device->drive_info.passThroughHacks.ataPTHacks.useA1SATPassthroughWheneverPossible = true;
-                device->drive_info.passThroughHacks.ataPTHacks.alwaysUseTPSIUForSATPassthrough = true;
-                device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable   = true;
-                device->drive_info.passThroughHacks.ataPTHacks.dmaNotSupported                 = true;
-                device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength               = 65536;
-                break;
-            default: // unknown
-                break;
-            }
-            break;
-        case USB_Vendor_ASMedia: // 174C
-            passthroughHacksSet = set_ASMedia_USB_Hacks_By_PID(device);
-            break;
-        case USB_Vendor_JMicron: // 152D
-            passthroughHacksSet = set_JMicon_USB_Hacks_By_PID(device);
-            break;
-        case USB_Vendor_Realtek: // 0BDAh
-            passthroughHacksSet = set_Realtek_USB_Hacks_By_PID(device);
-            break;
-        case USB_Vendor_Samsung: // 04E8
-            passthroughHacksSet = set_Samsung_USB_Hacks_By_PID(device);
-            break;
-        case USB_Vendor_Sunplus: // 04FC
-            passthroughHacksSet = set_Sunplus_USB_Hacks_By_PID(device);
-            break;
-        case USB_Vendor_SunplusIT: // 1BCF
-            passthroughHacksSet = set_SunplusIT_USB_Hacks_By_PID(device);
-            break;
-        case USB_Vendor_Silicon_Motion: // 090C
-            switch (device->drive_info.adapter_info.productID)
-            {
-            case 0x1000: // USB DISK - Rev1100
-                // Don't set a passthrough type! This is a USB flash memory, that responds to one of the legacy command
-                // requests and it will break it!
-                set_Device_MediaType(device, MEDIA_SSM_FLASH);
-                device->drive_info.passThroughHacks.passthroughType = PASSTHROUGH_NONE;
-                passthroughHacksSet                                 = true;
-                // this device also supports the device identification VPD page even though the list of pages doesn't
-                // work.
-                device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure = true;
-                device->drive_info.passThroughHacks.turfValue                           = 15;
-                device->drive_info.passThroughHacks.scsiHacks.unitSNAvailable           = true;
-                device->drive_info.passThroughHacks.scsiHacks.noVPDPages                = true;
-                device->drive_info.passThroughHacks.scsiHacks.readWrite.available       = true;
-                device->drive_info.passThroughHacks.scsiHacks.readWrite.rw6             = true;
-                device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10            = true;
-                device->drive_info.passThroughHacks.scsiHacks.readWrite.rw12            = true;
-                device->drive_info.passThroughHacks.scsiHacks.noLogPages                = true;
-                device->drive_info.passThroughHacks.scsiHacks.reportAllOpCodes          = true;
-                device->drive_info.passThroughHacks.scsiHacks.reportSingleOpCodes       = true;
-                device->drive_info.passThroughHacks.scsiHacks.maxTransferLength         = 65536;
-                break;
-            default:
-                break;
-            }
-            break;
-        case USB_Vendor_ChipsBank: // 1E3D
-            switch (device->drive_info.adapter_info.productID)
-            {
-            case 0x2093: // v3.1.0.4
-                set_Device_MediaType(device, MEDIA_SSM_FLASH);
-                device->drive_info.passThroughHacks.passthroughType                       = PASSTHROUGH_NONE;
-                passthroughHacksSet                                                       = true;
-                device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-                device->drive_info.passThroughHacks.turfValue                             = 10;
-                device->drive_info.passThroughHacks.scsiHacks.noVPDPages                  = true;
-                device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-                device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-                device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-                device->drive_info.passThroughHacks.scsiHacks.noModePages                 = true;
-                device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-                device->drive_info.passThroughHacks.scsiHacks.securityProtocolSupported   = true;
-                device->drive_info.passThroughHacks.scsiHacks.securityProtocolWithInc512  = true;
-                device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 65536;
-                break;
-            default:
-                break;
-            }
-            break;
-        case USB_Vendor_Alcor_Micro_Corp: // 058F
-            switch (device->drive_info.adapter_info.productID)
-            {
-            case 0x6387: // flash drive - Rev 0103
-            case 0x1234: // flash drive
-            case 0x9380: // flash drive
-            case 0x9381: // flash drive
-            case 0x9382: // flash drive
-                set_Device_MediaType(device, MEDIA_SSM_FLASH);
-                device->drive_info.passThroughHacks.passthroughType = ATA_PASSTHROUGH_UNKNOWN;
-                passthroughHacksSet                                 = true;
-                break;
-            default:
-                break;
-            }
-            break;
-        case USB_Vendor_Integrated_Techonology_Express_Inc: // 048D
-            switch (device->drive_info.adapter_info.productID)
-            {
-            case 0x1172: // flash drive
-            case 0x1176: // flash drive - rev 0100
-                set_Device_MediaType(device, MEDIA_SSM_FLASH);
-                device->drive_info.passThroughHacks.passthroughType = ATA_PASSTHROUGH_UNKNOWN;
-                passthroughHacksSet                                 = true;
-                break;
-            default:
-                break;
-            }
-            break;
-        case USB_Vendor_SanDisk_Corp: // 0781
-            switch (device->drive_info.adapter_info.productID)
-            {
-            case 0x5575: // Cruzer Glide
-                passthroughHacksSet = true;
-                set_Device_MediaType(device, MEDIA_SSM_FLASH);
-                device->drive_info.passThroughHacks.passthroughType                       = PASSTHROUGH_NONE;
-                device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-                device->drive_info.passThroughHacks.turfValue                             = 16;
-                device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-                device->drive_info.passThroughHacks.scsiHacks.readWrite.rw6               = true;
-                device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-                device->drive_info.passThroughHacks.scsiHacks.readWrite.rw12              = true;
-                device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16              = true;
-                device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-                device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-                device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 65536;
-                break;
-            case 0x5580: // Extreme
-                passthroughHacksSet = true;
-                set_Device_MediaType(device,
-                                     MEDIA_SSM_FLASH); // Leaving this as flash since it is a flash drive/thumb drive,
-                                                       // but this is an odd one that seems to do SAT commands.
-                device->drive_info.passThroughHacks.passthroughType                          = ATA_PASSTHROUGH_SAT;
-                device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure      = true;
-                device->drive_info.passThroughHacks.turfValue                                = 15;
-                device->drive_info.passThroughHacks.scsiHacks.readWrite.available            = true;
-                device->drive_info.passThroughHacks.scsiHacks.readWrite.rw6                  = true;
-                device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10                 = true;
-                device->drive_info.passThroughHacks.scsiHacks.readWrite.rw12                 = true;
-                device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16                 = true;
-                device->drive_info.passThroughHacks.scsiHacks.noLogPages                     = true;
-                device->drive_info.passThroughHacks.scsiHacks.reportAllOpCodes               = true;
-                device->drive_info.passThroughHacks.scsiHacks.reportSingleOpCodes            = true;
-                device->drive_info.passThroughHacks.scsiHacks.securityProtocolSupported      = true;
-                device->drive_info.passThroughHacks.scsiHacks.maxTransferLength              = 1048576;
-                device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoSupported   = true;
-                device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoNeedsTDIR   = true;
-                device->drive_info.passThroughHacks.ataPTHacks.returnResponseIgnoreExtendBit = true;
-                device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable = true;
-                device->drive_info.passThroughHacks.ataPTHacks.alwaysUseDMAInsteadOfUDMA     = true;
-                device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength             = 1048576;
-                break;
-            case 0x5583: // Ultra Fit
-                passthroughHacksSet = true;
-                set_Device_MediaType(device, MEDIA_SSM_FLASH);
-                device->drive_info.passThroughHacks.passthroughType                       = PASSTHROUGH_NONE;
-                device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure   = true;
-                device->drive_info.passThroughHacks.turfValue                             = 14;
-                device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-                device->drive_info.passThroughHacks.scsiHacks.readWrite.rw6               = true;
-                device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-                device->drive_info.passThroughHacks.scsiHacks.readWrite.rw12              = true;
-                device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16              = true;
-                device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-                device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-                device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 524288;
-                break;
-            default:
-                break;
-            }
-            break;
-        case USB_Vendor_Kingston: // 13FE
-            switch (device->drive_info.adapter_info.productID)
-            {
-            case 0x3600: // Patriot Memory PMA
-                passthroughHacksSet = true;
-                set_Device_MediaType(device, MEDIA_SSM_FLASH);
-                device->drive_info.passThroughHacks.passthroughType                     = PASSTHROUGH_NONE;
-                device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure = true;
-                device->drive_info.passThroughHacks.turfValue                           = 4;
-                device->drive_info.passThroughHacks.scsiHacks.preSCSI2InqData           = true;
-                // vendor ID is all spaces, so skipping it
-                device->drive_info.passThroughHacks.scsiHacks.scsiInq.productIDOffset = 16;
-                device->drive_info.passThroughHacks.scsiHacks.scsiInq.productIDLength = 16;
-                // Guessing that the "PMA" value is a revision number of some kind.
-                device->drive_info.passThroughHacks.scsiHacks.scsiInq.productRevOffset    = 32;
-                device->drive_info.passThroughHacks.scsiHacks.scsiInq.productRevLength    = 3;
-                device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-                device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-                device->drive_info.passThroughHacks.scsiHacks.noVPDPages                  = true;
-                device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-                device->drive_info.passThroughHacks.scsiHacks.noModeSubPages              = true;
-                device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-                device->drive_info.passThroughHacks.scsiHacks.securityProtocolSupported   = true;
-                device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 65536;
-                break;
-            default:
-                break;
-            }
-            break;
-        case USB_Vendor_Phison: // 0D7D
-            switch (device->drive_info.adapter_info.productID)
-            {
-            case 0x1300: // USB DISK 2.0
-                passthroughHacksSet = true;
-                set_Device_MediaType(device, MEDIA_SSM_FLASH);
-                device->drive_info.passThroughHacks.passthroughType                     = PASSTHROUGH_NONE;
-                device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure = true;
-                device->drive_info.passThroughHacks.turfValue                           = 33;
-                device->drive_info.passThroughHacks.scsiHacks.preSCSI2InqData           = true;
-                // vendor ID is all spaces, so skipping it
-                device->drive_info.passThroughHacks.scsiHacks.scsiInq.productIDOffset = 16;
-                device->drive_info.passThroughHacks.scsiHacks.scsiInq.productIDLength = 16;
-                // Guessing that the "PMA" value is a revision number of some kind.
-                device->drive_info.passThroughHacks.scsiHacks.scsiInq.productRevOffset    = 32;
-                device->drive_info.passThroughHacks.scsiHacks.scsiInq.productRevLength    = 3;
-                device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-                device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-                device->drive_info.passThroughHacks.scsiHacks.noVPDPages                  = true;
-                device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-                device->drive_info.passThroughHacks.scsiHacks.noModeSubPages              = true;
-                device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-                device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 65536;
-                break;
-            default:
-                break;
-            }
-            break;
-        case USB_Vendor_Symwave: // 1CA1
-            switch (device->drive_info.adapter_info.productID)
-            {
-            case 0x18AE: // rev 0852
-                // This is a USB to SAS adapter. Not everything works as it is targetted at read/write and other basic
-                // informatio only. If sent commands it doesn't understand, this struggles. Very basic information is
-                // set here in order to keep this simple. The main reason is because most capabilties will depend on the
-                // Attached SAS device more than the USB adapter itself.
-                // The exception to that rule is transfer size. Disabling ATA passthrough test also helps
-                passthroughHacksSet = true;
-                device->drive_info.passThroughHacks.passthroughType =
-                    PASSTHROUGH_NONE; // This disabled ATA passthrough which this devices doesn't support anyways
-                device->drive_info.passThroughHacks.scsiHacks.maxTransferLength = 1048576;
-                device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure =
-                    true; // This may not actually help this device. This hack is usually used to clear error conditions
-                          // by sending a well known, easy command to clear previous SAT translation issues, but in this
-                          // case, this may not be helpful
-                device->drive_info.passThroughHacks.turfValue = 17;
-                break;
-            default:
-                break;
-            }
-            break;
-        case USB_Vendor_Via_Labs:
-            switch (device->drive_info.adapter_info.productID)
-            {
-            case 0x0715: // rev 0148
-                passthroughHacksSet                                                            = true;
-                device->drive_info.passThroughHacks.passthroughType                            = ATA_PASSTHROUGH_SAT;
-                device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoSupported     = true;
-                device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoNeedsTDIR     = true;
-                device->drive_info.passThroughHacks.ataPTHacks.alwaysUseTPSIUForSATPassthrough = true;
-                device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength               = 292352; // Bytes
-                // set SCSI hacks
-                device->drive_info.passThroughHacks.scsiHacks.maxTransferLength         = 524288; // bytes
-                device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure = true;
-                device->drive_info.passThroughHacks.turfValue                           = 10;
-                device->drive_info.passThroughHacks.scsiHacks.readWrite.available       = true;
-                device->drive_info.passThroughHacks.scsiHacks.readWrite.rw6             = false;
-                device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10            = true;
-                device->drive_info.passThroughHacks.scsiHacks.readWrite.rw12            = true;
-                device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16            = true;
-                device->drive_info.passThroughHacks.scsiHacks.noLogPages                = true;
-                device->drive_info.passThroughHacks.scsiHacks.noModeSubPages            = true;
-                // NOTE: Does not handle zero length read/write commands
-                device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-                break;
-            default:
-                break;
-            }
-            break;
-        case USB_Vendor_Kingston_Generic:
-            switch (device->drive_info.adapter_info.productID)
-            {
-            case 0x7777: // USB to M.2 SATA adapter...crashes without any recovery very easily.
-                // This does NOT like TPSIU for ANYTHING but identify and crashes if using UDMA mode.
-                passthroughHacksSet                                                     = true;
-                device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure = true;
-                device->drive_info.passThroughHacks.turfValue                           = 34;
-                device->drive_info.passThroughHacks.scsiHacks.readWrite.available       = true;
-                device->drive_info.passThroughHacks.scsiHacks.readWrite.rw6             = false;
-                device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10            = true;
-                device->drive_info.passThroughHacks.scsiHacks.readWrite.rw12            = true;
-                device->drive_info.passThroughHacks.scsiHacks.readWrite.rw16            = true;
-                device->drive_info.passThroughHacks.scsiHacks.noLogPages                = true;
-                // NOTE: Does not handle zero length read/write commands
-                device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-                device->drive_info.passThroughHacks.scsiHacks.maxTransferLength           = 524288; // bytes
-                device->drive_info.passThroughHacks.passthroughType                       = ATA_PASSTHROUGH_SAT;
-                // A1 is always supported
-                device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoSupported = true;
-                device->drive_info.passThroughHacks.ataPTHacks.returnResponseInfoNeedsTDIR = true;
-                device->drive_info.passThroughHacks.ataPTHacks.limitedUseTPSIU =
-                    true; // Identify only or it crashes the adapter firmware
-                device->drive_info.passThroughHacks.ataPTHacks.alwaysCheckConditionAvailable = true;
-                device->drive_info.passThroughHacks.ataPTHacks.dmaNotSupported =
-                    true; // Attempting any DMA passthrough fails for invalid field in CDB. UDMA mode crashes the
-                          // firmware entirely.
-                device->drive_info.passThroughHacks.ataPTHacks.maxTransferLength = 125440; // Bytes
-                device->drive_info.passThroughHacks.ataPTHacks.checkConditionEmpty =
-                    true; // returns empty sense data in return for check condition, when a result is expected to come
-                          // back
-                break;
-            default:
-                break;
-            }
-            break;
-        default: // unknown
-            break;
-        }
-    }
-    return passthroughHacksSet;
-}
-
-// Vendor ID's, or OUI's, can be found here:
-// https://regauth.standards.ieee.org/standards-ra-web/pub/view.html#registries
-M_NONNULL_PARAM_LIST(1)
-M_PARAM_RW(1)
-static bool set_IEEE1394_Passthrough_Hacks_By_PID_and_VID(tDevice* device)
-{
-    bool passthroughHacksSet = false;
-    if (get_Device_InterfaceType(device) == IEEE_1394_INTERFACE)
-    {
-        // It is unknown if any IEEE 1394 devices support any ATA passthrough.
-        // Some devices had both USB and IEEE1394 interfaces and one may have passthrough while the other does not. They
-        // may even be different.
-        switch (device->drive_info.adapter_info.vendorID)
-        {
-        case IEEE1394_Vendor_Maxtor: // 0010B9
-            switch (device->drive_info.adapter_info.productID)
-            {
-            case 0x005000: // 5000DV
-                passthroughHacksSet                                 = true;
-                device->drive_info.passThroughHacks.passthroughType = PASSTHROUGH_NONE;
-                // device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure = true;
-                device->drive_info.passThroughHacks.turfValue                             = 6;
-                device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-                device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-                device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-                device->drive_info.passThroughHacks.scsiHacks.noModePages                 = true;
-                device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-                // device->drive_info.passThroughHacks.scsiHacks.maxTransferLength = 65536; //Unable to get a good test
-                // result on this, so this is currently commented out. - TJE
-                break;
-            default:
-                break;
-            }
-            break;
-        case 0x000BC2: // This vendor ID doesn't make sense for the product that was tested!!!
-            switch (device->drive_info.adapter_info.productID)
-            {
-            case 0x000000: // Seagate external drive with USB and 1394. USB mode has passthrough, but that doesn't work
-                           // in 1394. Likely 2 different chips
-                passthroughHacksSet                                 = true;
-                device->drive_info.passThroughHacks.passthroughType = PASSTHROUGH_NONE;
-                // device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure = true;
-                device->drive_info.passThroughHacks.turfValue                             = 5;
-                device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-                device->drive_info.passThroughHacks.scsiHacks.readWrite.rw6               = true;
-                device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-                device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-                device->drive_info.passThroughHacks.scsiHacks.noModePages                 = true;
-                device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-                device->drive_info.passThroughHacks.scsiHacks.maxTransferLength =
-                    524288; // Unable to get a good test result on this, so this is currently commented out. - TJE
-                break;
-            default:
-                break;
-            }
-            break;
-        case 0x000500: // This vendor ID doesn't make sense for the product that was tested!!!
-            switch (device->drive_info.adapter_info.productID)
-            {
-            case 0x000001: // Seagate external drive with USB and 1394. USB mode has passthrough, but that doesn't work
-                           // in 1394. Likely 2 different chips
-                passthroughHacksSet                                 = true;
-                device->drive_info.passThroughHacks.passthroughType = PASSTHROUGH_NONE;
-                // device->drive_info.passThroughHacks.testUnitReadyAfterAnyCommandFailure = true;
-                device->drive_info.passThroughHacks.turfValue                             = 4;
-                device->drive_info.passThroughHacks.scsiHacks.readWrite.available         = true;
-                device->drive_info.passThroughHacks.scsiHacks.readWrite.rw10              = true;
-                device->drive_info.passThroughHacks.scsiHacks.noLogPages                  = true;
-                device->drive_info.passThroughHacks.scsiHacks.noModePages                 = true;
-                device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations = true;
-                device->drive_info.passThroughHacks.scsiHacks.maxTransferLength =
-                    524288; // Unable to get a good test result on this, so this is currently commented out. - TJE
-                break;
-            default:
-                break;
-            }
-            break;
-        case IEEE1394_Vendor_Seagate: // 002037
-        case IEEE1394_Vendor_Quantum: // 00E09E
-        default:
-            break;
-        }
-    }
-    return passthroughHacksSet;
-}
-
-// possible places to lookup vendor IDs:
-// https://pcisig.com/membership/member-companies?combine=&order=field_vendor_id&sort=asc
-// https://www.pcilookup.com/
-// https://pci-ids.ucw.cz/
-M_NONNULL_PARAM_LIST(1)
-M_PARAM_RW(1)
-static bool set_PCI_Passthrough_Hacks_By_PID_and_VID(tDevice* device)
-{
-    bool passthroughHacksSet = false;
-    // Currently this is setting SCSI/ATA hacks as needed for the devices below.
-    //       This may be ok in general, but may get confusing since this isn't necessarily the target drive having an
-    //       issue, but the hardware controller that a drive is attached to having some other functionality. The hacks
-    //       list started as specific to USB, but needs to handle some things for PCIe controllers too.
-    if (device->drive_info.adapter_info.vendorIDValid)
-    {
-        switch (device->drive_info.adapter_info.vendorID)
-        {
-        case PCI_VENDOR_RED_HAT:
-            // note: these all appear to be virtual devices from what I can find online.
-            // Only handling those that this software is likely to encounter for now.
-            switch (device->drive_info.adapter_info.productID)
-            {
-            case 0x0008: // reported in openSeaChest#47
-                // TODO: This seemed to only allow identify and smart through. May need a more thorough test for this in
-                // the future, but for now listing the ata28bit only hack
-                //       it is possible that even withing the A1h CDB other ATA commands will also be filtered and
-                //       additional hacks will be required.
-                passthroughHacksSet                                         = true;
-                device->drive_info.passThroughHacks.ataPTHacks.ata28BitOnly = true;
-                break;
-            default:
-                break;
-            }
-            break;
-        case PCI_VENDOR_MICROCHIP: // PMC?
-            switch (device->drive_info.adapter_info.productID)
-            {
-            case 0x8070:
-                // reported from a Linux box running the following driver:
-                //  driver info--
-                //     driver name : pm80xx
-                //     driver version string : 0.1.37 / 1.3.01 - 1 - bn_1.
-                //     major ver : 0
-                //     minor ver : 1
-                //     revision : 37
-                // Unknown if these hacks are specific to the controller or the driver, but for now applying everywhere
-                // when it is detected
-                passthroughHacksSet = true;
-                device->drive_info.passThroughHacks.scsiHacks.noReportSupportedOperations =
-                    true; // This command seems to abort or cause an internal error for some reason, so turning it off.
-                // none of the report supported operation codes modes work on this controller.
-                // I do not have one of these to do a full test so this workaround list is definitely incomplete.
-                device->drive_info.passThroughHacks.scsiHacks.writeBufferNoDeferredDownload = true;
-                // This controller/driver absolutely monitors the mode field in write buffer and blocks the deferred
-                // download modes, but regular old segmented works fine.-TJE
-                break;
-            default:
-                break;
-            }
-            break;
-        // case PCI_VENDOR_ADAPTEC_2:
-        //     switch (device->drive_info.adapter_info.productID)
-        //     {
-        //     case 0x028B://6-series SAS
-        //     case 0x028C://7-series SAS
-        //     case 0x028D://8-series SAS
-        //         //Adaptec controllers in 8 series definitely require ATA passthrough commands to use DMA mode instead
-        //         of UDMA mode. Have seen this on the ASR8405
-        //         //Right now this is handled with retries in other parts of the code
-        //         //We should run a more thorough test before turning on hacks here to make sure it covers all
-        //         capabilities.-TJE
-        //         //Another known SAT thing is that soft-reset works, but hard reset does not.
-        //         break;
-        //     }
-        //     break;
-        default:
-            // unknown vendor ID or nothing necessary
-            break;
-        }
-    }
-    return passthroughHacksSet;
-}
-
+M_DEPRECATED_REASON("Switch to adapter_Apply_Profile() from adapter_info.h; legacy per-vendor passthrough hacks are now data from the adapter profile table")
 bool setup_Passthrough_Hacks_By_ID(tDevice* M_NONNULL device)
 {
-    bool success = false;
-    // need to do things different for USB vs PCI vs IEEE1394, etc
-    switch (device->drive_info.adapter_info.infoType)
-    {
-    case ADAPTER_INFO_USB:
-        success = set_USB_Passthrough_Hacks_By_PID_and_VID(device);
-        break;
-    case ADAPTER_INFO_PCI:
-        success = set_PCI_Passthrough_Hacks_By_PID_and_VID(device);
-        break;
-    case ADAPTER_INFO_IEEE1394:
-        success = set_IEEE1394_Passthrough_Hacks_By_PID_and_VID(device);
-        break;
-    default:
-        break;
-    }
-    if (success)
-    {
-        device->drive_info.passThroughHacks.hacksSetByReportedID = true;
-    }
-    else
-    {
-        // The OS didn't report the vendor and product identifiers needed to set hacks this way. Anything else will be
-        // done based on known Product matches or trial and error
-    }
-    return success;
+    // Compatibility forwarder: the legacy per-vendor hack switches were retired in favor
+    // of the generated adapter profile table; this entry point survives so existing
+    // out-of-tree callers keep working while callers migrate to adapter_Apply_Profile.
+    adapter_Apply_Profile(device);
+    // The old return reported "a known ID profile was applied"; the closest equivalent
+    // is provenance attribution (note: the USB-miss safety net also stamps provenance)
+    return has_Reported_ID_Provenance(device);
 }
 
 // helper functions to make tDevice structure opaque
@@ -7359,7 +4055,11 @@ OPENSEA_TRANSPORT_API bool set_Device_Handle_Friendly_Name(tDevice* M_NONNULL de
 
 OPENSEA_TRANSPORT_API eDriveType get_Device_DriveType(const tDevice* M_NONNULL device)
 {
-    return device->drive_info.drive_type;
+    if (device != M_NULLPTR)
+    {
+        return device->drive_info.drive_type;
+    }
+    return UNKNOWN_DRIVE;
 }
 
 OPENSEA_TRANSPORT_API void set_Device_DriveType(tDevice* M_NONNULL device, eDriveType driveType)
@@ -7370,10 +4070,33 @@ OPENSEA_TRANSPORT_API void set_Device_DriveType(tDevice* M_NONNULL device, eDriv
     }
 }
 
+M_PARAM_RO(1)
+M_NODISCARD OPENSEA_TRANSPORT_API eZonedDeviceType get_Device_Zoned_Type(const tDevice* M_NONNULL device)
+{
+    if (device != M_NULLPTR)
+    {
+        return device->drive_info.zonedType;
+    }
+    return ZONED_TYPE_NOT_ZONED;
+}
+
+M_PARAM_RW(1)
+OPENSEA_TRANSPORT_API void set_Device_Zoned_Type(tDevice* M_NONNULL device, eZonedDeviceType zonedType)
+{
+    if (device != M_NULLPTR)
+    {
+        device->drive_info.zonedType = zonedType;
+    }
+}
+
 OPENSEA_TRANSPORT_API M_PURE_FUNC eInterfaceType get_Device_InterfaceType(const tDevice* M_NONNULL device)
     M_REPRODUCIBLE
 {
-    return device->drive_info.interface_type;
+    if (device != M_NULLPTR)
+    {
+        return device->drive_info.interface_type;
+    }
+    return UNKNOWN_INTERFACE;
 }
 
 OPENSEA_TRANSPORT_API void set_Device_InterfaceType(tDevice* M_NONNULL device, eInterfaceType interfaceType)
@@ -7386,7 +4109,11 @@ OPENSEA_TRANSPORT_API void set_Device_InterfaceType(tDevice* M_NONNULL device, e
 
 OPENSEA_TRANSPORT_API M_PURE_FUNC eMediaType get_Device_MediaType(const tDevice* M_NONNULL device) M_REPRODUCIBLE
 {
-    return device->drive_info.media_type;
+    if (device != M_NULLPTR)
+    {
+        return device->drive_info.media_type;
+    }
+    return MEDIA_UNKNOWN;
 }
 
 OPENSEA_TRANSPORT_API void set_Device_MediaType(tDevice* M_NONNULL device, eMediaType mediaType)
@@ -7605,8 +4332,6 @@ OPENSEA_TRANSPORT_API M_PURE_FUNC uint32_t get_Device_LUN(const tDevice* M_NONNU
     return 0;
 }
 
-// returns pointer to location of serialNumber in tDevice
-// lenght defined as [SERIAL_NUM_LEN + 1]
 OPENSEA_TRANSPORT_API int32_t get_Device_serialNumber(char* M_NONNULL          dest_serialNumber,
                                                       size_t                   dest_len,
                                                       const tDevice* M_NONNULL device)
@@ -7631,6 +4356,107 @@ M_NODISCARD OPENSEA_TRANSPORT_API M_CONST_FUNC size_t get_Device_serialNumber_le
     return SERIAL_NUM_LEN + 1;
 }
 
+M_PARAM_RO(1)
+M_NODISCARD
+M_RETURNS_NONNULL
+OPENSEA_TRANSPORT_API M_PURE_FUNC const char* M_NONNULL return_Device_Serial_Number(const tDevice* M_NONNULL device) M_REPRODUCIBLE
+{
+    if (device == M_NULLPTR)
+    {
+        return "";
+    }
+    return device->drive_info.serialNumber;
+}
+
+M_PARAM_RW(1)
+M_PARAM_RO(2)
+M_NULL_TERM_STRING(2)
+M_NODISCARD OPENSEA_TRANSPORT_API eReturnValues set_Device_Serial_Number(tDevice * M_NONNULL device, const char* M_NONNULL serialnumber)
+{
+    if (device == M_NULLPTR || serialnumber == M_NULLPTR)
+    {
+        return BAD_PARAMETER;
+    }
+    // safe_strcpy leaves the destination untouched if the string doesn't fit
+    if (0 != safe_strcpy(device->drive_info.serialNumber, SERIAL_NUM_LEN + 1, serialnumber))
+    {
+        return STRING_TRUNCATED;
+    }
+    return SUCCESS;
+}
+
+M_PARAM_RW(1)
+M_PARAM_RO_SIZE(2, 3)
+M_NODISCARD OPENSEA_TRANSPORT_API eReturnValues set_Device_Serial_Number_Length(tDevice * M_NONNULL device, const char* M_NONNULL serialnumber, size_t length)
+{
+    if (device == M_NULLPTR || serialnumber == M_NULLPTR || length == 0)
+    {
+        return BAD_PARAMETER;
+    }
+    size_t copylen = (length < SERIAL_NUM_LEN) ? length : SERIAL_NUM_LEN;
+    if (0 != safe_strncpy(device->drive_info.serialNumber, SERIAL_NUM_LEN + 1, serialnumber, copylen))
+    {
+        return STRING_TRUNCATED;
+    }
+    if (length > copylen)
+    {
+        return STRING_TRUNCATED;
+    }
+    return SUCCESS;
+}
+
+M_PARAM_RO(1)
+M_NODISCARD
+M_RETURNS_NONNULL
+OPENSEA_TRANSPORT_API M_PURE_FUNC const char* M_NONNULL return_Device_Child_Serial_Number(const tDevice* M_NONNULL device) M_REPRODUCIBLE
+{
+    if (device == M_NULLPTR || !device->drive_info.bridge_info.isValid)
+    {
+        return "";
+    }
+    return device->drive_info.bridge_info.childDriveSN;
+}
+
+M_PARAM_RW(1)
+M_PARAM_RO(2)
+M_NULL_TERM_STRING(2)
+M_NODISCARD OPENSEA_TRANSPORT_API eReturnValues set_Device_Child_Serial_Number(tDevice * M_NONNULL device, const char* M_NONNULL serialnumber)
+{
+    if (device == M_NULLPTR || serialnumber == M_NULLPTR)
+    {
+        return BAD_PARAMETER;
+    }
+    // safe_strcpy leaves the destination untouched if the string doesn't fit
+    if (0 != safe_strcpy(device->drive_info.bridge_info.childDriveSN, SERIAL_NUM_LEN + 1, serialnumber))
+    {
+        return STRING_TRUNCATED;
+    }
+    // setting a child field establishes the bridge info
+    device->drive_info.bridge_info.isValid = true;
+    return SUCCESS;
+}
+
+M_PARAM_RW(1)
+M_PARAM_RO_SIZE(2, 3)
+M_NODISCARD OPENSEA_TRANSPORT_API eReturnValues set_Device_Child_Serial_Number_Length(tDevice * M_NONNULL device, const char* M_NONNULL serialnumber, size_t length)
+{
+    if (device == M_NULLPTR || serialnumber == M_NULLPTR || length == 0)
+    {
+        return BAD_PARAMETER;
+    }
+    size_t copylen = (length < SERIAL_NUM_LEN) ? length : SERIAL_NUM_LEN;
+    if (0 != safe_strncpy(device->drive_info.bridge_info.childDriveSN, SERIAL_NUM_LEN + 1, serialnumber, copylen))
+    {
+        return STRING_TRUNCATED;
+    }
+    if (length > copylen)
+    {
+        return STRING_TRUNCATED;
+    }
+    device->drive_info.bridge_info.isValid = true;
+    return SUCCESS;
+}
+
 // returns pointer to location of vender_ident in tDevice
 // lenght defined as [T10_VENDOR_ID_LEN + 1]
 OPENSEA_TRANSPORT_API int32_t get_Device_T10_vendor_ident(char* M_NONNULL          dest_T10_vendor_ident,
@@ -7652,13 +4478,61 @@ OPENSEA_TRANSPORT_API int32_t get_Device_T10_vendor_ident(char* M_NONNULL       
     return T10_VENDOR_ID_LEN + 1;
 }
 
+M_PARAM_RW(1)
+M_PARAM_RO(2)
+M_NULL_TERM_STRING(2)
+M_NODISCARD OPENSEA_TRANSPORT_API eReturnValues set_Device_Vendor_ID(tDevice * M_NONNULL device, const char* M_NONNULL vendorID)
+{
+    if (device == M_NULLPTR || vendorID == M_NULLPTR)
+    {
+        return BAD_PARAMETER;
+    }
+    // safe_strcpy leaves the destination untouched if the string doesn't fit
+    if (0 != safe_strcpy(device->drive_info.T10_vendor_ident, T10_VENDOR_ID_LEN + 1, vendorID))
+    {
+        return STRING_TRUNCATED;
+    }
+    return SUCCESS;
+}
+
+M_PARAM_RW(1)
+M_PARAM_RO_SIZE(2, 3)
+M_NODISCARD OPENSEA_TRANSPORT_API eReturnValues set_Device_Vendor_ID_Length(tDevice * M_NONNULL device, const char* M_NONNULL vendorID, size_t length)
+{
+    if (device == M_NULLPTR || vendorID == M_NULLPTR || length == 0)
+    {
+        return BAD_PARAMETER;
+    }
+    size_t copylen = (length < T10_VENDOR_ID_LEN) ? length : T10_VENDOR_ID_LEN;
+    if (0 != safe_strncpy(device->drive_info.T10_vendor_ident, T10_VENDOR_ID_LEN + 1, vendorID, copylen))
+    {
+        return STRING_TRUNCATED;
+    }
+    if (length > copylen)
+    {
+        return STRING_TRUNCATED;
+    }
+    return SUCCESS;
+}
+
+M_PARAM_RO(1)
+M_NODISCARD
+M_RETURNS_NONNULL
+OPENSEA_TRANSPORT_API M_PURE_FUNC const char* M_NONNULL return_Device_Vendor_ID(const tDevice* M_NONNULL device) M_REPRODUCIBLE
+{
+    if (device == M_NULLPTR)
+    {
+        return "";
+    }
+    return device->drive_info.T10_vendor_ident;
+}
+
 M_NODISCARD OPENSEA_TRANSPORT_API M_CONST_FUNC size_t get_Device_T10_vendor_ident_length(void) M_UNSEQUENCED
 {
     return T10_VENDOR_ID_LEN + 1;
 }
 
-// returns pointer to location of product_identification in tDevice
-// lenght defined as [MODEL_NUM_LEN + 1]
+
 OPENSEA_TRANSPORT_API int32_t get_Device_product_identification(char* M_NONNULL          dest_product_identification,
                                                                 size_t                   dest_len,
                                                                 const tDevice* M_NONNULL device)
@@ -7677,6 +4551,106 @@ OPENSEA_TRANSPORT_API int32_t get_Device_product_identification(char* M_NONNULL 
         return 0;
     }
     return MODEL_NUM_LEN + 1;
+}
+
+M_PARAM_RW(1)
+M_PARAM_RO(2)
+M_NULL_TERM_STRING(2)
+M_NODISCARD OPENSEA_TRANSPORT_API eReturnValues set_Device_Product_ID(tDevice * M_NONNULL device, const char* M_NONNULL productID)
+{
+    if (device == M_NULLPTR || productID == M_NULLPTR)
+    {
+        return BAD_PARAMETER;
+    }
+    // safe_strcpy leaves the destination untouched if the string doesn't fit
+    if (0 != safe_strcpy(device->drive_info.product_identification, MODEL_NUM_LEN + 1, productID))
+    {
+        return STRING_TRUNCATED;
+    }
+    return SUCCESS;
+}
+
+M_PARAM_RW(1)
+M_PARAM_RO_SIZE(2, 3)
+M_NODISCARD OPENSEA_TRANSPORT_API eReturnValues set_Device_Product_ID_Length(tDevice * M_NONNULL device, const char* M_NONNULL productID, size_t length)
+{
+    if (device == M_NULLPTR || productID == M_NULLPTR || length == 0)
+    {
+        return BAD_PARAMETER;
+    }
+    size_t copylen = (length < MODEL_NUM_LEN) ? length : MODEL_NUM_LEN;
+    if (0 != safe_strncpy(device->drive_info.product_identification, MODEL_NUM_LEN + 1, productID, copylen))
+    {
+        return STRING_TRUNCATED;
+    }
+    if (length > copylen)
+    {
+        return STRING_TRUNCATED;
+    }
+    return SUCCESS;
+}
+
+M_PARAM_RW(1)
+M_PARAM_RO(2)
+M_NULL_TERM_STRING(2)
+M_NODISCARD OPENSEA_TRANSPORT_API eReturnValues set_Device_Child_Product_ID(tDevice * M_NONNULL device, const char* M_NONNULL productID)
+{
+    if (device == M_NULLPTR || productID == M_NULLPTR)
+    {
+        return BAD_PARAMETER;
+    }
+    // safe_strcpy leaves the destination untouched if the string doesn't fit
+    if (0 != safe_strcpy(device->drive_info.bridge_info.childDriveMN, MODEL_NUM_LEN + 1, productID))
+    {
+        return STRING_TRUNCATED;
+    }
+    device->drive_info.bridge_info.isValid = true;
+    return SUCCESS;
+}
+
+M_PARAM_RW(1)
+M_PARAM_RO_SIZE(2, 3)
+M_NODISCARD OPENSEA_TRANSPORT_API eReturnValues set_Device_Child_Product_ID_Length(tDevice * M_NONNULL device, const char* M_NONNULL productID, size_t length)
+{
+    if (device == M_NULLPTR || productID == M_NULLPTR || length == 0)
+    {
+        return BAD_PARAMETER;
+    }
+    size_t copylen = (length < MODEL_NUM_LEN) ? length : MODEL_NUM_LEN;
+    if (0 != safe_strncpy(device->drive_info.bridge_info.childDriveMN, MODEL_NUM_LEN + 1, productID, copylen))
+    {
+        return STRING_TRUNCATED;
+    }
+    if (length > copylen)
+    {
+        return STRING_TRUNCATED;
+    }
+    device->drive_info.bridge_info.isValid = true;
+    return SUCCESS;
+}
+
+M_PARAM_RO(1)
+M_NODISCARD
+M_RETURNS_NONNULL
+OPENSEA_TRANSPORT_API M_PURE_FUNC const char* M_NONNULL return_Device_Product_ID(const tDevice* M_NONNULL device) M_REPRODUCIBLE
+{
+    if (device == M_NULLPTR)
+    {
+        return "";
+    }
+    return device->drive_info.product_identification;
+}
+
+M_PARAM_RO(1)
+M_NODISCARD
+M_RETURNS_NONNULL
+OPENSEA_TRANSPORT_API M_PURE_FUNC const char* M_NONNULL return_Device_Child_Product_ID(const tDevice* M_NONNULL device) M_REPRODUCIBLE
+{
+    if (device == M_NULLPTR || !device->drive_info.bridge_info.isValid)
+    {
+        return "";
+    }
+    return device->drive_info.bridge_info.childDriveMN;
 }
 
 M_NODISCARD OPENSEA_TRANSPORT_API M_CONST_FUNC size_t get_Device_product_identification_length(void) M_UNSEQUENCED
@@ -7710,6 +4684,106 @@ M_NODISCARD OPENSEA_TRANSPORT_API M_CONST_FUNC size_t get_Device_product_revisio
     return FW_REV_LEN + 1;
 }
 
+M_PARAM_RW(1)
+M_PARAM_RO(2)
+M_NULL_TERM_STRING(2)
+M_NODISCARD OPENSEA_TRANSPORT_API eReturnValues set_Device_Product_Revision(tDevice * M_NONNULL device, const char* M_NONNULL productRev)
+{
+    if (device == M_NULLPTR || productRev == M_NULLPTR)
+    {
+        return BAD_PARAMETER;
+    }
+    // safe_strcpy leaves the destination untouched if the string doesn't fit
+    if (0 != safe_strcpy(device->drive_info.product_revision, FW_REV_LEN + 1, productRev))
+    {
+        return STRING_TRUNCATED;
+    }
+    return SUCCESS;
+}
+
+M_PARAM_RW(1)
+M_PARAM_RO_SIZE(2, 3)
+M_NODISCARD OPENSEA_TRANSPORT_API eReturnValues set_Device_Product_Revision_Length(tDevice * M_NONNULL device, const char* M_NONNULL productRev, size_t length)
+{
+    if (device == M_NULLPTR || productRev == M_NULLPTR || length == 0)
+    {
+        return BAD_PARAMETER;
+    }
+    size_t copylen = (length < FW_REV_LEN) ? length : FW_REV_LEN;
+    if (0 != safe_strncpy(device->drive_info.product_revision, FW_REV_LEN + 1, productRev, copylen))
+    {
+        return STRING_TRUNCATED;
+    }
+    if (length > copylen)
+    {
+        return STRING_TRUNCATED;
+    }
+    return SUCCESS;
+}
+
+M_PARAM_RW(1)
+M_PARAM_RO(2)
+M_NULL_TERM_STRING(2)
+M_NODISCARD OPENSEA_TRANSPORT_API eReturnValues set_Device_Child_Product_Revision(tDevice * M_NONNULL device, const char* M_NONNULL productRev)
+{
+    if (device == M_NULLPTR || productRev == M_NULLPTR)
+    {
+        return BAD_PARAMETER;
+    }
+    // safe_strcpy leaves the destination untouched if the string doesn't fit
+    if (0 != safe_strcpy(device->drive_info.bridge_info.childDriveFW, FW_REV_LEN + 1, productRev))
+    {
+        return STRING_TRUNCATED;
+    }
+    device->drive_info.bridge_info.isValid = true;
+    return SUCCESS;
+}
+
+M_PARAM_RW(1)
+M_PARAM_RO_SIZE(2, 3)
+M_NODISCARD OPENSEA_TRANSPORT_API eReturnValues set_Device_Child_Product_Revision_Length(tDevice * M_NONNULL device, const char* M_NONNULL productRev, size_t length)
+{
+    if (device == M_NULLPTR || productRev == M_NULLPTR || length == 0)
+    {
+        return BAD_PARAMETER;
+    }
+    size_t copylen = (length < FW_REV_LEN) ? length : FW_REV_LEN;
+    if (0 != safe_strncpy(device->drive_info.bridge_info.childDriveFW, FW_REV_LEN + 1, productRev, copylen))
+    {
+        return STRING_TRUNCATED;
+    }
+    if (length > copylen)
+    {
+        return STRING_TRUNCATED;
+    }
+    device->drive_info.bridge_info.isValid = true;
+    return SUCCESS;
+}
+
+M_PARAM_RO(1)
+M_NODISCARD
+M_RETURNS_NONNULL
+OPENSEA_TRANSPORT_API M_PURE_FUNC const char* M_NONNULL return_Device_Product_Revision(const tDevice* M_NONNULL device) M_REPRODUCIBLE
+{
+    if (device == M_NULLPTR)
+    {
+        return "";
+    }
+    return device->drive_info.product_revision;
+}
+
+M_PARAM_RO(1)
+M_NODISCARD
+M_RETURNS_NONNULL
+OPENSEA_TRANSPORT_API M_PURE_FUNC const char* M_NONNULL return_Device_Child_Product_Revision(const tDevice* M_NONNULL device) M_REPRODUCIBLE
+{
+    if (device == M_NULLPTR || !device->drive_info.bridge_info.isValid)
+    {
+        return "";
+    }
+    return device->drive_info.bridge_info.childDriveFW;
+}
+
 OPENSEA_TRANSPORT_API int32_t get_Device_worldWideName(uint64_t* M_NONNULL      worldWideName,
                                                        const tDevice* M_NONNULL device)
 {
@@ -7719,6 +4793,39 @@ OPENSEA_TRANSPORT_API int32_t get_Device_worldWideName(uint64_t* M_NONNULL      
     }
     *worldWideName = device->drive_info.worldWideName;
     return 0;
+}
+
+M_PARAM_RW(1)
+OPENSEA_TRANSPORT_API void set_Device_WorldWideName(tDevice *M_NONNULL device, uint64_t worldWideName)
+{
+    if (device == M_NULLPTR)
+    {
+        return;
+    }
+    device->drive_info.worldWideName = worldWideName;
+}
+
+//childWWN
+M_PARAM_RO(1)
+M_NODISCARD OPENSEA_TRANSPORT_API M_PURE_FUNC uint64_t return_Device_Child_WorldWideName(const tDevice* M_NONNULL device)
+    M_REPRODUCIBLE
+{
+    if (device == M_NULLPTR || !device->drive_info.bridge_info.isValid)
+    {
+        return 0;
+    }
+    return device->drive_info.bridge_info.childWWN;
+}
+
+M_PARAM_RW(1)
+OPENSEA_TRANSPORT_API void set_Device_Child_WorldWideName(tDevice *M_NONNULL device, uint64_t worldWideName)
+{
+    if (device == M_NULLPTR)
+    {
+        return;
+    }
+    device->drive_info.bridge_info.childWWN = worldWideName;
+    device->drive_info.bridge_info.isValid = true;
 }
 
 // returns pointer to location of product_revision in tDevice
