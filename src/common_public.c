@@ -3282,8 +3282,8 @@ enum {
     DATA_32K = UINT32_C(32) * UINT32_C(1024)
 };
 
-M_STATIC_ASSERT((DATA_64K > 0) && ((DATA_64K & (DATA_64K - 1)) == 0), This_constant_must_be_a_power_of_2!);
-M_STATIC_ASSERT((DATA_32K > 0) && ((DATA_32K & (DATA_32K - 1)) == 0), This_constant_must_be_a_power_of_2!);
+M_STATIC_ASSERT((DATA_64K > 0) && ((DATA_64K & (DATA_64K - 1)) == 0), This_constant_must_be_a_power_of_2);
+M_STATIC_ASSERT((DATA_32K > 0) && ((DATA_32K & (DATA_32K - 1)) == 0), This_constant_must_be_a_power_of_2);
 
 //! \fn static uint32_t get_OS_Transfer_Size_For_Device(const tDevice* M_NONNULL device, uint32_t startingSize)
 //! \brief Determine the maximum transfer size allowed by the OS for a given device...this takes into account OS-specific limitations.
