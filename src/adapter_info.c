@@ -94,7 +94,8 @@ static tAdapterProfile adapter_Profiles[102];
 
 static void adapter_Fill_Profiles(void)
 {
-    (void)safe_memset(adapter_Profiles, sizeof(adapter_Profiles), 0, sizeof(adapter_Profiles));
+    M_IGNORE_SAFE_ERRNO_CALL(safe_memset(adapter_Profiles, sizeof(adapter_Profiles), 0, sizeof(adapter_Profiles)),
+        "Zeroing the profile for exact size will not overflow");
     {
         tAdapterProfile* cp = &adapter_Profiles[0];
         cp->profileName = "gen_usb_0bc2_0888";
