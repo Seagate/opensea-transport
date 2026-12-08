@@ -2575,7 +2575,7 @@ static eReturnValues set_Drive_Details_With_Handle(tDevice* M_NONNULL device, co
 
     // set the OS Type
     device->os_info.osType = OS_LINUX;
-    set_Device_IO_Minimum_Alignment(device, sizeof(void*));
+    set_Device_IO_Minimum_Alignment(device, get_System_Pagesize());
 
     // Adding support for different device discovery options.
     if (M_Byte0(device->dFlags) == OPEN_HANDLE_ONLY)
