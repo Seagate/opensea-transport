@@ -399,8 +399,9 @@ elif c.get_id().contains('msvc')
     # MSVC defaults to old MSVC C compatibility which is mostly C89 with some newer C99/C11-ish support
     # Since we support older meson versions, we deal with this causing a warning over using the default_options to
     # set the C standard for the project.
-    if c.has_argument('/std:clatest')
-        warning_flags += '/std:clatest'
+    # Avoid /std:clatest because its draft feature set is unstable across MSVC releases.
+    if c.has_argument('/std:c23')
+        warning_flags += '/std:c23'
     elif c.has_argument('/std:c17')
         warning_flags += '/std:c17'
     elif c.has_argument('/std:c11')
@@ -453,6 +454,7 @@ if not (target_machine.system() == 'sunos') and c.get_id().contains('gcc')
 endif
 
 src_files = [
+    'src/adapter_info.c',
     'src/asmedia_nvme_helper.c',
     'src/ata_cmds.c',
     'src/ata_helper.c',
@@ -460,8 +462,10 @@ src_files = [
     'src/cmds.c',
     'src/common_public.c',
     'src/cypress_legacy_helper.c',
+    'src/iodata_legacy_helper.c',
     'src/jmicron_legacy_helper.c',
     'src/jmicron_nvme_helper.c',
+    'src/logitec_legacy_helper.c',
     'src/realtek_nvme_helper.c',
     'src/nec_legacy_helper.c',
     'src/nvme_cmds.c',
@@ -475,6 +479,7 @@ src_files = [
     'src/scsi_helper.c',
     'src/sntl_helper.c',
     'src/sunplus_legacy_helper.c',
+    'src/tdevice_accessors.c',
     'src/ti_legacy_helper.c',
     'src/usb_hacks.c',
 ]
