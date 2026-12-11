@@ -20,8 +20,8 @@ extern "C"
 #define COMBINE_VERSIONS_(x, y, z)      #x "_" #y "_" #z
 #define COMBINE_VERSIONS(x, y, z)       COMBINE_VERSIONS_(x, y, z)
 
-#define OPENSEA_TRANSPORT_MAJOR_VERSION 10
-#define OPENSEA_TRANSPORT_MINOR_VERSION 3
+#define OPENSEA_TRANSPORT_MAJOR_VERSION 11
+#define OPENSEA_TRANSPORT_MINOR_VERSION 0
 #define OPENSEA_TRANSPORT_PATCH_VERSION 0
 
 #define OPENSEA_TRANSPORT_VERSION                                                                                      \
