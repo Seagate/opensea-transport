@@ -18,6 +18,12 @@ option('cissraid', type : 'feature', value : 'enabled')
 option('irstpt', type : 'feature', value : 'enabled')
 #openfabrics NVMe interface support. No impact to anything other than Windows builds
 option('ofnvme', type : 'feature', value : 'enabled')
+#Windows overlapped (async) I/O support. When enabled (default) device handles are opened
+#with FILE_FLAG_OVERLAPPED and overlapped command variants are used, with completion waited
+#on via the bounded-timeout helper in win_overlapped_io.h. When disabled, WINDOWS_DISABLE_OVERLAPPED
+#is set and device handles are opened synchronously with the plain command variants instead.
+#No impact to anything other than Windows builds (ignored on all non-Windows OSes).
+option('win_overlapped', type : 'feature', value : 'enabled', description : 'Whether to use overlapped (async) I/O on Windows (ignored on non-Windows OSes)')
 option(
   'ssp',
   type : 'feature',

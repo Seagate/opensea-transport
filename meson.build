@@ -500,6 +500,7 @@ endif
 cisssupport = get_option('cissraid')
 irstsupport = get_option('irstpt')
 ofnvmesupport = get_option('ofnvme')
+winoverlappedsupport = get_option('win_overlapped')
 
 os_deps = []
 
@@ -566,6 +567,9 @@ elif target_machine.system() == 'aix'
     endif
 elif target_machine.system() == 'windows'
     src_files += ['src/win_helper.c']
+    if winoverlappedsupport.disabled()
+        add_project_arguments('-DWINDOWS_DISABLE_OVERLAPPED', language: 'c')
+    endif
     if c.get_define('__MINGW32__') != ''
         #BR note: -D_WIN32_WINNT=0x0601 fixes unknown Windows version in winioctl.h and errors such as unknown type name ‘PDEVICE_LB_PROVISIONING_DESCRIPTOR’
         add_project_arguments('-D_WIN32_WINNT=0x0601', language: 'c')

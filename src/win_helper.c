@@ -54,6 +54,7 @@ RESTORE_WARNING_4255
 #include "scsi_helper_func.h"
 #include "usb_hacks.h"
 #include "win_helper.h"
+#include "win_overlapped_io.h"
 
 #include "nvme_helper.h"
 #include "nvme_helper_func.h"
@@ -3189,8 +3190,18 @@ static eReturnValues send_Win_Firmware_Miniport_Command(HANDLE                  
         getLastError) // This will only happen for overlapped commands. If the drive is opened without the overlapped
                       // flag, everything will work like old synchronous code.-TJE
     {
-        result       = GetOverlappedResult(deviceHandle, &overlappedStruct, &returnedLength, TRUE);
-        getLastError = GetLastError(); // update with the actual completion error, not the original IO_PENDING status
+        eReturnValues waitRet = win_Wait_For_Overlapped_IO_Completion(
+            deviceHandle, &overlappedStruct, &returnedLength, device, C_CAST(uint32_t, srbControl->Timeout));
+        result       = (SUCCESS == waitRet) ? TRUE : FALSE;
+        getLastError = GetLastError(); // actual completion error, or ERROR_TIMEOUT on wait timeout -TJE
+        if (TIMEOUT == waitRet)
+        {
+            // I/O is still pending past the programed timeout + grace, so intentionally do not free the buffer or
+            // close the completion event; the kernel may still reference both. -TJE
+            stop_Timer(&commandTimer);
+            set_tDevice_Last_Command_Completion_Time_NS(M_CONST_CAST(tDevice*, device), get_Nano_Seconds(commandTimer));
+            return TIMEOUT;
+        }
     }
     else if (getLastError != ERROR_SUCCESS)
     {
@@ -4516,7 +4527,6 @@ static eReturnValues open_SCSI_SRB_Handle(tDevice* device)
                                                    M_NULLPTR);
 
         set_Device_Last_Error(M_CONST_CAST(tDevice*, device), GetLastError());
-        ;
 
         // Check if we get a invalid handle back.
         if (device->os_info.fd == INVALID_HANDLE_VALUE)
@@ -6935,8 +6945,19 @@ static eReturnValues send_SCSI_Pass_Through_EX(ScsiIoCtx* scsiIoCtx)
                 .last_error) // This will only happen for overlapped commands. If the drive is opened without the
                              // overlapped flag, everything will work like old synchronous code.-TJE
         {
-            success = GetOverlappedResult(scsiIoCtx->device->os_info.fd, &overlappedStruct, &returned_data, TRUE);
+            eReturnValues waitRet = win_Wait_For_Overlapped_IO_Completion(
+                scsiIoCtx->device->os_info.fd, &overlappedStruct, &returned_data, scsiIoCtx->device,
+                C_CAST(uint32_t, sptdioEx->scsiPassThroughEX.TimeOutValue));
+            success = (SUCCESS == waitRet) ? TRUE : FALSE;
             set_Device_Last_Error(scsiIoCtx->device, GetLastError());
+            if (TIMEOUT == waitRet)
+            {
+                // I/O is still pending past the programed timeout + grace, so intentionally do not free sptdioEx;
+                // the kernel may still reference it. -TJE
+                stop_Timer(&commandTimer);
+                set_tDevice_Last_Command_Completion_Time_NS(scsiIoCtx->device, get_Nano_Seconds(commandTimer));
+                return TIMEOUT;
+            }
         }
         else if (get_Device_OS_Info_Last_Error(scsiIoCtx->device) != ERROR_SUCCESS)
         {
@@ -7195,8 +7216,19 @@ static eReturnValues send_SCSI_Pass_Through_EX_Direct(ScsiIoCtx* scsiIoCtx)
                 .last_error) // This will only happen for overlapped commands. If the drive is opened without the
                              // overlapped flag, everything will work like old synchronous code.-TJE
         {
-            success = GetOverlappedResult(scsiIoCtx->device->os_info.fd, &overlappedStruct, &returned_data, TRUE);
+            eReturnValues waitRet = win_Wait_For_Overlapped_IO_Completion(
+                scsiIoCtx->device->os_info.fd, &overlappedStruct, &returned_data, scsiIoCtx->device,
+                C_CAST(uint32_t, sptdio->scsiPassThroughEXDirect.TimeOutValue));
+            success = (SUCCESS == waitRet) ? TRUE : FALSE;
             set_Device_Last_Error(scsiIoCtx->device, GetLastError());
+            if (TIMEOUT == waitRet)
+            {
+                // I/O is still pending past the programed timeout + grace, so intentionally do not free sptdio and
+                // the local aligned buffer; the kernel may still reference them. -TJE
+                stop_Timer(&commandTimer);
+                set_tDevice_Last_Command_Completion_Time_NS(scsiIoCtx->device, get_Nano_Seconds(commandTimer));
+                return TIMEOUT;
+            }
         }
         else if (get_Device_OS_Info_Last_Error(scsiIoCtx->device) != ERROR_SUCCESS)
         {
@@ -7505,8 +7537,19 @@ static eReturnValues send_SCSI_Pass_Through(ScsiIoCtx* scsiIoCtx)
                 .last_error) // This will only happen for overlapped commands. If the drive is opened without the
                              // overlapped flag, everything will work like old synchronous code.-TJE
         {
-            success = GetOverlappedResult(scsiIoCtx->device->os_info.fd, &overlappedStruct, &returned_data, TRUE);
+            eReturnValues waitRet = win_Wait_For_Overlapped_IO_Completion(
+                scsiIoCtx->device->os_info.fd, &overlappedStruct, &returned_data, scsiIoCtx->device,
+                C_CAST(uint32_t, sptdioDB->scsiPassthrough.TimeOutValue));
+            success = (SUCCESS == waitRet) ? TRUE : FALSE;
             set_Device_Last_Error(scsiIoCtx->device, GetLastError());
+            if (TIMEOUT == waitRet)
+            {
+                // I/O is still pending past the programed timeout + grace, so intentionally do not free sptdioDB;
+                // the kernel may still reference it. -TJE
+                stop_Timer(&commandTimer);
+                set_tDevice_Last_Command_Completion_Time_NS(scsiIoCtx->device, get_Nano_Seconds(commandTimer));
+                return TIMEOUT;
+            }
         }
         else if (get_Device_OS_Info_Last_Error(scsiIoCtx->device) != ERROR_SUCCESS)
         {
@@ -7667,8 +7710,19 @@ static eReturnValues send_SCSI_Pass_Through_Direct(ScsiIoCtx* scsiIoCtx)
                 .last_error) // This will only happen for overlapped commands. If the drive is opened without the
                              // overlapped flag, everything will work like old synchronous code.-TJE
         {
-            success = GetOverlappedResult(scsiIoCtx->device->os_info.fd, &overlappedStruct, &returned_data, TRUE);
+            eReturnValues waitRet = win_Wait_For_Overlapped_IO_Completion(
+                scsiIoCtx->device->os_info.fd, &overlappedStruct, &returned_data, scsiIoCtx->device,
+                C_CAST(uint32_t, sptdio.scsiPassthroughDirect.TimeOutValue));
+            success = (SUCCESS == waitRet) ? TRUE : FALSE;
             set_Device_Last_Error(scsiIoCtx->device, GetLastError());
+            if (TIMEOUT == waitRet)
+            {
+                // I/O is still pending past the programed timeout + grace, so intentionally do not free the local
+                // aligned buffer; the kernel may still reference it. -TJE
+                stop_Timer(&commandTimer);
+                set_tDevice_Last_Command_Completion_Time_NS(scsiIoCtx->device, get_Nano_Seconds(commandTimer));
+                return TIMEOUT;
+            }
         }
         else if (get_Device_OS_Info_Last_Error(scsiIoCtx->device) != ERROR_SUCCESS)
         {
@@ -8013,8 +8067,19 @@ static eReturnValues send_ATA_Passthrough_Direct(ScsiIoCtx* scsiIoCtx)
                 .last_error) // This will only happen for overlapped commands. If the drive is opened without the
                              // overlapped flag, everything will work like old synchronous code.-TJE
         {
-            success = GetOverlappedResult(scsiIoCtx->device->os_info.fd, &overlappedStruct, &returned_data, TRUE);
+            eReturnValues waitRet = win_Wait_For_Overlapped_IO_Completion(
+                scsiIoCtx->device->os_info.fd, &overlappedStruct, &returned_data, scsiIoCtx->device,
+                C_CAST(uint32_t, ataPassThroughDirect.TimeOutValue));
+            success = (SUCCESS == waitRet) ? TRUE : FALSE;
             set_Device_Last_Error(scsiIoCtx->device, GetLastError());
+            if (TIMEOUT == waitRet)
+            {
+                // I/O is still pending past the programed timeout + grace, so intentionally do not free the local
+                // aligned buffer; the kernel may still reference it. -TJE
+                stop_Timer(&commandTimer);
+                set_tDevice_Last_Command_Completion_Time_NS(scsiIoCtx->device, get_Nano_Seconds(commandTimer));
+                return TIMEOUT;
+            }
         }
         else if (get_Device_OS_Info_Last_Error(scsiIoCtx->device) != ERROR_SUCCESS)
         {
@@ -8341,8 +8406,19 @@ static eReturnValues send_ATA_Passthrough_Ex(ScsiIoCtx* scsiIoCtx)
                 .last_error) // This will only happen for overlapped commands. If the drive is opened without the
                              // overlapped flag, everything will work like old synchronous code.-TJE
         {
-            success = GetOverlappedResult(scsiIoCtx->device->os_info.fd, &overlappedStruct, &returned_data, TRUE);
+            eReturnValues waitRet = win_Wait_For_Overlapped_IO_Completion(
+                scsiIoCtx->device->os_info.fd, &overlappedStruct, &returned_data, scsiIoCtx->device,
+                C_CAST(uint32_t, doubleBufferedIO->ataPTCommand.TimeOutValue));
+            success = (SUCCESS == waitRet) ? TRUE : FALSE;
             set_Device_Last_Error(scsiIoCtx->device, GetLastError());
+            if (TIMEOUT == waitRet)
+            {
+                // I/O is still pending past the programed timeout + grace, so intentionally do not free
+                // doubleBufferedIO; the kernel may still reference it. -TJE
+                stop_Timer(&commandTimer);
+                set_tDevice_Last_Command_Completion_Time_NS(scsiIoCtx->device, get_Nano_Seconds(commandTimer));
+                return TIMEOUT;
+            }
         }
         else if (get_Device_OS_Info_Last_Error(scsiIoCtx->device) != ERROR_SUCCESS)
         {
@@ -8630,8 +8706,20 @@ static eReturnValues send_IDE_Pass_Through_IO(ScsiIoCtx* scsiIoCtx)
                 .last_error) // This will only happen for overlapped commands. If the drive is opened without the
                              // overlapped flag, everything will work like old synchronous code.-TJE
         {
-            success = GetOverlappedResult(scsiIoCtx->device->os_info.fd, &overlappedStruct, &returned_data, TRUE);
+            // The IDE pass-through struct has no programed command timeout field, so use the device default. -TJE
+            eReturnValues waitRet = win_Wait_For_Overlapped_IO_Completion(
+                scsiIoCtx->device->os_info.fd, &overlappedStruct, &returned_data, scsiIoCtx->device,
+                get_Default_Overlapped_Wait_Timeout(scsiIoCtx->device));
+            success = (SUCCESS == waitRet) ? TRUE : FALSE;
             set_Device_Last_Error(scsiIoCtx->device, GetLastError());
+            if (TIMEOUT == waitRet)
+            {
+                // I/O is still pending past the timeout + grace, so intentionally do not free doubleBufferedIO;
+                // the kernel may still reference it. -TJE
+                stop_Timer(&commandTimer);
+                set_tDevice_Last_Command_Completion_Time_NS(scsiIoCtx->device, get_Nano_Seconds(commandTimer));
+                return TIMEOUT;
+            }
         }
         else if (get_Device_OS_Info_Last_Error(scsiIoCtx->device) != ERROR_SUCCESS)
         {
@@ -8910,14 +8998,25 @@ static eReturnValues win10_FW_Activate_IO_SCSI(ScsiIoCtx* scsiIoCtx)
             .last_error) // This will only happen for overlapped commands. If the drive is opened without the overlapped
                          // flag, everything will work like old synchronous code.-TJE
     {
-        fwdlIO = GetOverlappedResult(scsiIoCtx->device->os_info.fd, &overlappedStruct, &returned_data, TRUE);
+        eReturnValues waitRet = win_Wait_For_Overlapped_IO_Completion(
+            scsiIoCtx->device->os_info.fd, &overlappedStruct, &returned_data, scsiIoCtx->device,
+            get_Default_Overlapped_Wait_Timeout(scsiIoCtx->device));
+        fwdlIO         = (SUCCESS == waitRet) ? 1 : 0;
         set_Device_Last_Error(scsiIoCtx->device, GetLastError());
+        if (TIMEOUT == waitRet)
+        {
+            // I/O is still pending past the timeout + grace; only stack buffers were used, so nothing to leak. -TJE
+            stop_Timer(&commandTimer);
+            set_tDevice_Last_Command_Completion_Time_NS(scsiIoCtx->device, get_Nano_Seconds(commandTimer));
+            return TIMEOUT;
+        }
     }
     else if (get_Device_OS_Info_Last_Error(scsiIoCtx->device) != ERROR_SUCCESS)
     {
         ret = OS_PASSTHROUGH_FAILURE;
     }
     stop_Timer(&commandTimer);
+    set_tDevice_Last_Command_Completion_Time_NS(scsiIoCtx->device, get_Nano_Seconds(commandTimer));
     if (overlappedStruct.hEvent)
     {
         CloseHandle(overlappedStruct.hEvent); // close the overlapped handle since it isn't needed any more...-TJE
@@ -9169,14 +9268,26 @@ static eReturnValues win10_FW_Download_IO_SCSI(ScsiIoCtx* scsiIoCtx)
             .last_error) // This will only happen for overlapped commands. If the drive is opened without the overlapped
                          // flag, everything will work like old synchronous code.-TJE
     {
-        fwdlIO = GetOverlappedResult(scsiIoCtx->device->os_info.fd, &overlappedStruct, &returned_data, TRUE);
+        eReturnValues waitRet = win_Wait_For_Overlapped_IO_Completion(
+            scsiIoCtx->device->os_info.fd, &overlappedStruct, &returned_data, scsiIoCtx->device,
+            get_Default_Overlapped_Wait_Timeout(scsiIoCtx->device));
+        fwdlIO         = (SUCCESS == waitRet) ? 1 : 0;
         set_Device_Last_Error(scsiIoCtx->device, GetLastError());
+        if (TIMEOUT == waitRet)
+        {
+            // I/O is still pending past the timeout + grace, so intentionally do not free downloadIO; the kernel may
+            // still reference it. -TJE
+            stop_Timer(&commandTimer);
+            set_tDevice_Last_Command_Completion_Time_NS(scsiIoCtx->device, get_Nano_Seconds(commandTimer));
+            return TIMEOUT;
+        }
     }
     else if (get_Device_OS_Info_Last_Error(scsiIoCtx->device) != ERROR_SUCCESS)
     {
         ret = OS_PASSTHROUGH_FAILURE;
     }
     stop_Timer(&commandTimer);
+    set_tDevice_Last_Command_Completion_Time_NS(scsiIoCtx->device, get_Nano_Seconds(commandTimer));
     if (overlappedStruct.hEvent)
     {
         CloseHandle(overlappedStruct.hEvent); // close the overlapped handle since it isn't needed any more...-TJE
@@ -9660,10 +9771,22 @@ static eReturnValues send_ATA_SMART_Cmd_IO(ScsiIoCtx* scsiIoCtx)
         if (ERROR_IO_PENDING ==
             scsiIoCtx->device->os_info
                 .last_error) // This will only happen for overlapped commands. If the drive is opened without the
-                             // overlapped flag, everything will work like old synchronous code.-TJE
+                             // over lapped flag, everything will work like old synchronous code.-TJE
         {
-            success = GetOverlappedResult(scsiIoCtx->device->os_info.fd, &overlappedStruct, &returned_data, TRUE);
+            // The ATA SMART cmd structs have no programed command timeout field, so use the device default. -TJE
+            eReturnValues waitRet = win_Wait_For_Overlapped_IO_Completion(
+                scsiIoCtx->device->os_info.fd, &overlappedStruct, &returned_data, scsiIoCtx->device,
+                get_Default_Overlapped_Wait_Timeout(scsiIoCtx->device));
+            success = (SUCCESS == waitRet) ? TRUE : FALSE;
             set_Device_Last_Error(scsiIoCtx->device, GetLastError());
+            if (TIMEOUT == waitRet)
+            {
+                // I/O is still pending past the timeout + grace, so intentionally do not free smartIOin/smartIOout;
+                // the kernel may still reference them. -TJE
+                stop_Timer(&commandTimer);
+                set_tDevice_Last_Command_Completion_Time_NS(scsiIoCtx->device, get_Nano_Seconds(commandTimer));
+                return TIMEOUT;
+            }
         }
         else if (get_Device_OS_Info_Last_Error(scsiIoCtx->device) != ERROR_SUCCESS)
         {
@@ -12274,8 +12397,19 @@ static eReturnValues send_NVMe_Vendor_Unique_IO(nvmeCmdCtx* nvmeIoCtx)
             .last_error) // This will only happen for overlapped commands. If the drive is opened without the overlapped
                          // flag, everything will work like old synchronous code.-TJE
     {
-        success = GetOverlappedResult(nvmeIoCtx->device->os_info.fd, &overlappedStruct, &returned_data, TRUE);
+        eReturnValues waitRet = win_Wait_For_Overlapped_IO_Completion(
+            nvmeIoCtx->device->os_info.fd, &overlappedStruct, &returned_data, nvmeIoCtx->device,
+            C_CAST(uint32_t, protocolCommand->TimeOutValue));
+        success = (SUCCESS == waitRet) ? TRUE : FALSE;
         set_Device_Last_Error(nvmeIoCtx->device, GetLastError());
+        if (TIMEOUT == waitRet)
+        {
+            // I/O is still pending past the programed timeout + grace, so intentionally do not free commandBuffer;
+            // the kernel may still reference it. -TJE
+            stop_Timer(&commandTimer);
+            set_tDevice_Last_Command_Completion_Time_NS(nvmeIoCtx->device, get_Nano_Seconds(commandTimer));
+            return TIMEOUT;
+        }
     }
     else if (nvmeIoCtx->device->os_info.last_error != ERROR_SUCCESS)
     {
@@ -12991,8 +13125,18 @@ static eReturnValues send_Win_NVMe_Firmware_Activate_Command(nvmeCmdCtx* nvmeIoC
             .last_error) // This will only happen for overlapped commands. If the drive is opened without the overlapped
                          // flag, everything will work like old synchronous code.-TJE
     {
-        fwdlIO = GetOverlappedResult(nvmeIoCtx->device->os_info.fd, &overlappedStruct, &returned_data, TRUE);
+        eReturnValues waitRet = win_Wait_For_Overlapped_IO_Completion(
+            nvmeIoCtx->device->os_info.fd, &overlappedStruct, &returned_data, nvmeIoCtx->device,
+            get_Default_Overlapped_Wait_Timeout(nvmeIoCtx->device));
+        fwdlIO         = (SUCCESS == waitRet) ? 1 : 0;
         set_Device_Last_Error(nvmeIoCtx->device, GetLastError());
+        if (TIMEOUT == waitRet)
+        {
+            // I/O is still pending past the timeout + grace; only stack buffers were used, so nothing to leak. -TJE
+            stop_Timer(&commandTimer);
+            set_tDevice_Last_Command_Completion_Time_NS(nvmeIoCtx->device, get_Nano_Seconds(commandTimer));
+            return TIMEOUT;
+        }
     }
     else if (nvmeIoCtx->device->os_info.last_error != ERROR_SUCCESS)
     {
@@ -13136,8 +13280,19 @@ static eReturnValues send_Win_NVMe_Firmware_Image_Download_Command(nvmeCmdCtx* n
             .last_error) // This will only happen for overlapped commands. If the drive is opened without the overlapped
                          // flag, everything will work like old synchronous code.-TJE
     {
-        fwdlIO = GetOverlappedResult(nvmeIoCtx->device->os_info.fd, &overlappedStruct, &returned_data, TRUE);
+        eReturnValues waitRet = win_Wait_For_Overlapped_IO_Completion(
+            nvmeIoCtx->device->os_info.fd, &overlappedStruct, &returned_data, nvmeIoCtx->device,
+            get_Default_Overlapped_Wait_Timeout(nvmeIoCtx->device));
+        fwdlIO         = (SUCCESS == waitRet) ? 1 : 0;
         set_Device_Last_Error(nvmeIoCtx->device, GetLastError());
+        if (TIMEOUT == waitRet)
+        {
+            // I/O is still pending past the timeout + grace, so intentionally do not free downloadIO; the kernel may
+            // still reference it. -TJE
+            stop_Timer(&commandTimer);
+            set_tDevice_Last_Command_Completion_Time_NS(nvmeIoCtx->device, get_Nano_Seconds(commandTimer));
+            return TIMEOUT;
+        }
     }
     else if (nvmeIoCtx->device->os_info.last_error != ERROR_SUCCESS)
     {
@@ -15278,9 +15433,11 @@ static eReturnValues open_Force_Unit_Access_Handle_For_OS_Read_OS_Write(tDevice*
         }
         device->os_info.forceUnitAccessRWfd = CreateFile(ptrFuaDevice, GENERIC_WRITE | GENERIC_READ,
                                                          FILE_SHARE_READ | FILE_SHARE_WRITE, M_NULLPTR, OPEN_EXISTING,
-                                                         FILE_FLAG_WRITE_THROUGH | FILE_FLAG_NO_BUFFERING |
+                                                         FILE_FLAG_WRITE_THROUGH | FILE_FLAG_NO_BUFFERING
 #if !defined(WINDOWS_DISABLE_OVERLAPPED)
-                                                             FILE_FLAG_OVERLAPPED,
+                                                             | FILE_FLAG_OVERLAPPED,
+#else  //! WINDOWS_DISABLE_OVERLAPPED
+                                                             | 0,
 #endif // WINDOWS_DISABLE_OVERLAPPED
                                                          M_NULLPTR);
         if (device->os_info.forceUnitAccessRWfd == INVALID_HANDLE_VALUE)
@@ -15590,7 +15747,18 @@ OPENSEA_TRANSPORT_API eReturnValues os_Read(const tDevice* M_NONNULL device,
         device->os_info.last_error) // This will only happen for overlapped commands. If the drive is opened without the
                                     // overlapped flag, everything will work like old synchronous code.-TJE
     {
-        retStatus = GetOverlappedResult(handleToUse, &overlappedStruct, &bytesReturned, TRUE);
+        eReturnValues waitRet = win_Wait_For_Overlapped_IO_Completion(
+            handleToUse, &overlappedStruct, &bytesReturned, device, C_CAST(uint32_t, timeoutInSeconds));
+        retStatus = (SUCCESS == waitRet) ? TRUE : FALSE;
+        if (TIMEOUT == waitRet)
+        {
+            // I/O is still pending past the timeout + grace. The user's data buffer cannot be freed, so report
+            // TIMEOUT. -TJE
+            stop_Timer(&commandTimer);
+            set_tDevice_Last_Command_Completion_Time_NS(M_CONST_CAST(tDevice*, device), get_Nano_Seconds(commandTimer));
+            set_Device_Last_Error(M_CONST_CAST(tDevice*, device), GetLastError());
+            return TIMEOUT;
+        }
     }
     else if (device->os_info.last_error != ERROR_SUCCESS)
     {
@@ -15716,7 +15884,18 @@ OPENSEA_TRANSPORT_API eReturnValues os_Write(const tDevice* M_NONNULL device,
         device->os_info.last_error) // This will only happen for overlapped commands. If the drive is opened without the
                                     // overlapped flag, everything will work like old synchronous code.-TJE
     {
-        retStatus = GetOverlappedResult(handleToUse, &overlappedStruct, &bytesReturned, TRUE);
+        eReturnValues waitRet = win_Wait_For_Overlapped_IO_Completion(
+            handleToUse, &overlappedStruct, &bytesReturned, device, C_CAST(uint32_t, timeoutInSeconds));
+        retStatus = (SUCCESS == waitRet) ? TRUE : FALSE;
+        if (TIMEOUT == waitRet)
+        {
+            // I/O is still pending past the timeout + grace. The user's data buffer cannot be freed, so report
+            // TIMEOUT. -TJE
+            stop_Timer(&commandTimer);
+            set_tDevice_Last_Command_Completion_Time_NS(M_CONST_CAST(tDevice*, device), get_Nano_Seconds(commandTimer));
+            set_Device_Last_Error(M_CONST_CAST(tDevice*, device), GetLastError());
+            return TIMEOUT;
+        }
     }
     else if (device->os_info.last_error != ERROR_SUCCESS)
     {
@@ -15801,7 +15980,17 @@ OPENSEA_TRANSPORT_API eReturnValues os_Verify(const tDevice* M_NONNULL device, u
         device->os_info.last_error) // This will only happen for overlapped commands. If the drive is opened without the
                                     // overlapped flag, everything will work like old synchronous code.-TJE
     {
-        success = GetOverlappedResult(device->os_info.fd, &overlappedStruct, &returnedBytes, TRUE);
+        eReturnValues waitRet = win_Wait_For_Overlapped_IO_Completion(
+            device->os_info.fd, &overlappedStruct, &returnedBytes, device, C_CAST(uint32_t, timeoutInSeconds));
+        success = (SUCCESS == waitRet) ? TRUE : FALSE;
+        if (TIMEOUT == waitRet)
+        {
+            // I/O is still pending past the timeout + grace; only stack buffers were used, so report TIMEOUT. -TJE
+            stop_Timer(&verifyTimer);
+            set_tDevice_Last_Command_Completion_Time_NS(M_CONST_CAST(tDevice*, device), get_Nano_Seconds(verifyTimer));
+            set_Device_Last_Error(M_CONST_CAST(tDevice*, device), GetLastError());
+            return TIMEOUT;
+        }
     }
     else if (device->os_info.last_error != ERROR_SUCCESS)
     {

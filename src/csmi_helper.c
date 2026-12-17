@@ -24,6 +24,7 @@
 #        include "intel_rst_helper.h"
 #        include "predef_env_detect.h"
 #        include "windows_version_detect.h" //for WinPE check
+#        include "win_overlapped_io.h"      // bounded wait helper for overlapped I/O sites
 #        include <tchar.h>
 DISABLE_WARNING_4255
 #        include <windows.h>
@@ -308,8 +309,26 @@ static eReturnValues issue_CSMI_IO(ptrCsmiIOin csmiIoInParams, ptrCsmiIOout csmi
         GetLastError()) // This will only happen for overlapped commands. If the drive is opened without the overlapped
                         // flag, everything will work like old synchronous code.-TJE
     {
-        localIoctlReturn =
-            GetOverlappedResult(csmiIoInParams->deviceHandle, &overlappedStruct, &csmiIoOutParams->bytesReturned, TRUE);
+        eReturnValues waitRet = win_Wait_For_Overlapped_IO_Completion(
+            csmiIoInParams->deviceHandle, &overlappedStruct, &csmiIoOutParams->bytesReturned,
+            csmiIoInParams->device, csmiIoInParams->timeoutInSeconds);
+        localIoctlReturn = (SUCCESS == waitRet) ? 1 : 0;
+        lastError        = GetLastError();
+        if (csmiIoOutParams->lastError)
+        {
+            *csmiIoOutParams->lastError = lastError;
+        }
+        if (TIMEOUT == waitRet)
+        {
+            // I/O is still pending past the programed timeout + grace, so intentionally do not touch the ioctl
+            // buffer or close the completion event; the kernel may still reference them. -TJE
+            csmiIoOutParams->sysIoctlReturn = localIoctlReturn;
+            if (localTimer)
+            {
+                safe_free_seatimer(&timer);
+            }
+            return TIMEOUT;
+        }
     }
     else if (GetLastError() != ERROR_SUCCESS)
     {
@@ -545,6 +564,11 @@ OPENSEA_TRANSPORT_API eReturnValues csmi_Get_Driver_Info(CSMI_HANDLE            
     print_tDevice_Verbose_String(device, VERBOSITY_COMMAND_NAMES, "Sending CSMI Get Driver Info\n");
     // issue command
     ret = issue_CSMI_IO(&ioIn, &ioOut);
+    if (ret == TIMEOUT)
+    {
+        // The command is still pending and the kernel may still reference its buffer, so do not parse it. -TJE
+        return TIMEOUT;
+    }
     // validate result
     if (ret == SUCCESS && ioOut.sysIoctlReturn == CSMI_SYSTEM_IOCTL_SUCCESS)
     {
@@ -695,6 +719,10 @@ csmi_Get_Controller_Configuration(CSMI_HANDLE                             device
     print_tDevice_Verbose_String(device, VERBOSITY_COMMAND_NAMES, "Sending CSMI Get Controller Configuration\n");
     // issue command
     ret = issue_CSMI_IO(&ioIn, &ioOut);
+    if (ret == TIMEOUT)
+    {
+        return TIMEOUT;
+    }
     // validate result
     if (ret == SUCCESS && ioOut.sysIoctlReturn == CSMI_SYSTEM_IOCTL_SUCCESS)
     {
@@ -790,6 +818,10 @@ OPENSEA_TRANSPORT_API eReturnValues csmi_Get_Controller_Status(CSMI_HANDLE      
     print_tDevice_Verbose_String(device, VERBOSITY_COMMAND_NAMES, "Sending CSMI Get Controller Status\n");
     // issue command
     ret = issue_CSMI_IO(&ioIn, &ioOut);
+    if (ret == TIMEOUT)
+    {
+        return TIMEOUT;
+    }
     // validate result
     if (ret == SUCCESS && ioOut.sysIoctlReturn == CSMI_SYSTEM_IOCTL_SUCCESS)
     {
@@ -853,6 +885,10 @@ csmi_Controller_Firmware_Download(CSMI_HANDLE                                  d
     print_tDevice_Verbose_String(device, VERBOSITY_COMMAND_NAMES, "Sending CSMI Controller Firmware Download\n");
     // issue command
     ret = issue_CSMI_IO(&ioIn, &ioOut);
+    if (ret == TIMEOUT)
+    {
+        return TIMEOUT;
+    }
     // validate result
     if (ret == SUCCESS && ioOut.sysIoctlReturn == CSMI_SYSTEM_IOCTL_SUCCESS)
     {
@@ -967,6 +1003,10 @@ OPENSEA_TRANSPORT_API eReturnValues csmi_Get_RAID_Info(CSMI_HANDLE              
     print_tDevice_Verbose_String(device, VERBOSITY_COMMAND_NAMES, "Sending CSMI Get RAID Info\n");
     // issue command
     ret = issue_CSMI_IO(&ioIn, &ioOut);
+    if (ret == TIMEOUT)
+    {
+        return TIMEOUT;
+    }
     // validate result
     if (ret == SUCCESS && ioOut.sysIoctlReturn == CSMI_SYSTEM_IOCTL_SUCCESS)
     {
@@ -1545,6 +1585,10 @@ OPENSEA_TRANSPORT_API eReturnValues csmi_Get_RAID_Config(CSMI_HANDLE            
     print_tDevice_Verbose_String(device, VERBOSITY_COMMAND_NAMES, "Sending CSMI Get RAID Config\n");
     // issue command
     ret = issue_CSMI_IO(&ioIn, &ioOut);
+    if (ret == TIMEOUT)
+    {
+        return TIMEOUT;
+    }
     // validate result
     if (ret == SUCCESS && ioOut.sysIoctlReturn == CSMI_SYSTEM_IOCTL_SUCCESS)
     {
@@ -1811,6 +1855,10 @@ OPENSEA_TRANSPORT_API eReturnValues csmi_Get_RAID_Features(CSMI_HANDLE          
     print_tDevice_Verbose_String(device, VERBOSITY_COMMAND_NAMES, "Sending CSMI Get RAID Features\n");
     // issue command
     ret = issue_CSMI_IO(&ioIn, &ioOut);
+    if (ret == TIMEOUT)
+    {
+        return TIMEOUT;
+    }
     // validate result
     if (ret == SUCCESS && ioOut.sysIoctlReturn == CSMI_SYSTEM_IOCTL_SUCCESS)
     {
@@ -2600,6 +2648,10 @@ OPENSEA_TRANSPORT_API eReturnValues csmi_Get_Phy_Info(CSMI_HANDLE               
     print_tDevice_Verbose_String(device, VERBOSITY_COMMAND_NAMES, "Sending CSMI Get Phy Info");
     // issue command
     ret = issue_CSMI_IO(&ioIn, &ioOut);
+    if (ret == TIMEOUT)
+    {
+        return TIMEOUT;
+    }
     // validate result
     if (ret == SUCCESS && ioOut.sysIoctlReturn == CSMI_SYSTEM_IOCTL_SUCCESS)
     {
@@ -2654,6 +2706,10 @@ OPENSEA_TRANSPORT_API eReturnValues csmi_Set_Phy_Info(CSMI_HANDLE               
     print_tDevice_Verbose_String(device, VERBOSITY_COMMAND_NAMES, "Sending CSMI Set Phy Info");
     // issue command
     ret = issue_CSMI_IO(&ioIn, &ioOut);
+    if (ret == TIMEOUT)
+    {
+        return TIMEOUT;
+    }
     // validate result
     if (ret == SUCCESS && ioOut.sysIoctlReturn == CSMI_SYSTEM_IOCTL_SUCCESS)
     {
@@ -2709,6 +2765,10 @@ OPENSEA_TRANSPORT_API eReturnValues csmi_Get_Link_Errors(CSMI_HANDLE            
     print_tDevice_Verbose_String(device, VERBOSITY_COMMAND_NAMES, "Sending CSMI Get Link Errors");
     // issue command
     ret = issue_CSMI_IO(&ioIn, &ioOut);
+    if (ret == TIMEOUT)
+    {
+        return TIMEOUT;
+    }
     // validate result
     if (ret == SUCCESS && ioOut.sysIoctlReturn == CSMI_SYSTEM_IOCTL_SUCCESS)
     {
@@ -2857,6 +2917,12 @@ static eReturnValues csmi_SSP_Passthrough(CSMI_HANDLE               deviceHandle
     print_tDevice_Verbose_String(device, VERBOSITY_COMMAND_NAMES, "Sending CSMI SSP Passthrough");
     // issue command
     ret = issue_CSMI_IO(&ioIn, &ioOut);
+    if (ret == TIMEOUT)
+    {
+        // The command is still pending, so intentionally do not free sspPassthrough; the kernel may still
+        // reference it. -TJE
+        return TIMEOUT;
+    }
     // validate result
     if (ret == SUCCESS && ioOut.sysIoctlReturn == CSMI_SYSTEM_IOCTL_SUCCESS)
     {
@@ -3046,6 +3112,12 @@ static eReturnValues csmi_STP_Passthrough(CSMI_HANDLE               deviceHandle
     print_tDevice_Verbose_String(device, VERBOSITY_COMMAND_NAMES, "Sending CSMI STP Passthrough");
     // issue command
     ret = issue_CSMI_IO(&ioIn, &ioOut);
+    if (ret == TIMEOUT)
+    {
+        // The command is still pending, so intentionally do not free stpPassthrough; the kernel may still
+        // reference it. -TJE
+        return TIMEOUT;
+    }
     // validate result
     if (ret == SUCCESS && ioOut.sysIoctlReturn == CSMI_SYSTEM_IOCTL_SUCCESS)
     {
@@ -3152,6 +3224,10 @@ csmi_Get_SATA_Signature(CSMI_HANDLE                               deviceHandle,
     print_tDevice_Verbose_String(device, VERBOSITY_COMMAND_NAMES, "Sending CSMI Get SATA Signature");
     // issue command
     ret = issue_CSMI_IO(&ioIn, &ioOut);
+    if (ret == TIMEOUT)
+    {
+        return TIMEOUT;
+    }
     // validate result
     if (ret == SUCCESS && ioOut.sysIoctlReturn == CSMI_SYSTEM_IOCTL_SUCCESS)
     {
@@ -3234,6 +3310,10 @@ OPENSEA_TRANSPORT_API eReturnValues csmi_Get_SCSI_Address(CSMI_HANDLE           
     print_tDevice_Verbose_String(device, VERBOSITY_COMMAND_NAMES, "Sending CSMI Get SCSI Address");
     // issue command
     ret = issue_CSMI_IO(&ioIn, &ioOut);
+    if (ret == TIMEOUT)
+    {
+        return TIMEOUT;
+    }
     // validate result
     if (ret == SUCCESS && ioOut.sysIoctlReturn == CSMI_SYSTEM_IOCTL_SUCCESS)
     {
@@ -3310,6 +3390,10 @@ csmi_Get_Device_Address(CSMI_HANDLE                                   deviceHand
     print_tDevice_Verbose_String(device, VERBOSITY_COMMAND_NAMES, "Sending CSMI Get Device Address\n");
     // issue command
     ret = issue_CSMI_IO(&ioIn, &ioOut);
+    if (ret == TIMEOUT)
+    {
+        return TIMEOUT;
+    }
     // validate result
     if (ret == SUCCESS && ioOut.sysIoctlReturn == CSMI_SYSTEM_IOCTL_SUCCESS)
     {
@@ -3487,6 +3571,10 @@ csmi_Get_Connector_Info(CSMI_HANDLE                               deviceHandle,
     print_tDevice_Verbose_String(device, VERBOSITY_COMMAND_NAMES, "Sending CSMI Get Connector Info");
     // issue command
     ret = issue_CSMI_IO(&ioIn, &ioOut);
+    if (ret == TIMEOUT)
+    {
+        return TIMEOUT;
+    }
     // validate result
     if (ioOut.sysIoctlReturn == CSMI_SYSTEM_IOCTL_SUCCESS)
     {
