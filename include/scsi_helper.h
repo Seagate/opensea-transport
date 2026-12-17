@@ -57,7 +57,7 @@ extern "C"
 //! are expected. SCSI (SCSI-1) uses a very basic format with most data being vendor specific.
 //! CCS (Common Command Set) format was nearly identical to the modern format. It is a good way to
 //! identify when additional capabilities are supported by the device.
-//! The current response format (2) is found in all modern devices and most likely to be used to parse 
+//! The current response format (2) is found in all modern devices and most likely to be used to parse
 //! the returned inquiry data today.
     enum eInquiryResponseFormat
     {
@@ -74,10 +74,10 @@ extern "C"
     //! \brief Enumerates the various SCSI versions from inquiry, but translated
     //! into a convenient enum. Do not use this to compare with raw inquiry data
     //! directly.
-    //! \details The old EMCA/ISO/ANSI version number bit field is changed to the corresponding 
+    //! \details The old EMCA/ISO/ANSI version number bit field is changed to the corresponding
     //! SCSI standard version to simplify these comparisons and usage.
     //! \note Most raw enum values match the value you will see in the T10 standards exactly, so a raw
-    //! enum to int comparison should largely work, however it is not recommended. 
+    //! enum to int comparison should largely work, however it is not recommended.
     //! As mentioned above, only the old bitfield style  representation that set values like 80h or 81h,
     //! etc are mapped to the closest SCSI (ansi) version and are not represented in the enum.
     typedef enum M_CLOSED_ENUM eSCSIVersionEnum
@@ -328,7 +328,7 @@ extern "C"
     //! The goal is to keep version comparisons simple and easy to implement without handling these
     //! odd and deprecated bitfield representations.
     //! \note Most raw enum values match the value you will see in the T10 standards exactly, so a raw
-    //! enum to int comparison should largely work. As mentioned above, only the old bitfield style 
+    //! enum to int comparison should largely work. As mentioned above, only the old bitfield style
     //! representation that set values like 80h or 81h, etc are mapped to the closest SCSI (ansi) version
     //! and are not represented in the enum.
     //! \param[in] inquiryData Pointer to the raw inquiry data buffer.
@@ -378,14 +378,30 @@ extern "C"
         return len;
     }
 
+    //! \brief This is a bit mask to use to remove the "valid" bit in fixed format so that looking at the
+    //! format field alone, it directly matches the SPC family of specifications.
+    #define SENSE_DATA_FORMAT_MASK (0x7F)
+
     typedef enum eSenseFormatEnum
     {
         SCSI_SENSE_NO_SENSE_DATA   = 0,
-        SCSI_SENSE_CUR_INFO_FIXED  = 0x70,
-        SCSI_SENSE_DEFER_ERR_FIXED = 0x71,
-        SCSI_SENSE_CUR_INFO_DESC   = 0x72,
-        SCSI_SENSE_DEFER_ERR_DESC  = 0x73,
-        SCSI_SENSE_VENDOR_SPECIFIC = 0x7F,
+        // SPC marks 0 - 6F as reserved. In SCSI and SASI these were used for vendor unique error formats.
+        SCSI_SENSE_CUR_INFO_FIXED     = 0x70,
+        SCSI_SENSE_DEFER_ERR_FIXED    = 0x71,
+        SCSI_SENSE_CUR_INFO_DESC      = 0x72,
+        SCSI_SENSE_DEFER_ERR_DESC     = 0x73,
+        SCSI_SENSE_RESERVED_74H       = 0x74,
+        SCSI_SENSE_RESERVED_75H       = 0x75,
+        SCSI_SENSE_RESERVED_76H       = 0x76,
+        SCSI_SENSE_RESERVED_77H       = 0x77,
+        SCSI_SENSE_RESERVED_78H       = 0x78,
+        SCSI_SENSE_RESERVED_79H       = 0x79,
+        SCSI_SENSE_RESERVED_7AH       = 0x7A,
+        SCSI_SENSE_RESERVED_7BH       = 0x7B,
+        SCSI_SENSE_RESERVED_7CH       = 0x7C,
+        SCSI_SENSE_RESERVED_7DH       = 0x7D,
+        SCSI_SENSE_RESERVED_7EH       = 0x7E,
+        SCSI_SENSE_VENDOR_SPECIFIC    = 0x7F,
     } eSenseFormat;
 
     typedef enum eSenseKeyValuesEnum

@@ -1440,50 +1440,62 @@ static void fill_Fixed_Format_Sense_Data_Fields(const uint8_t* M_NONNULL ptrSens
                                                  uint32_t                 senseDataLength,
                                                  ptrSenseDataFields       senseFields)
 {
-    uint8_t  format = ptrSenseData[0] & 0x7F;
-    uint16_t returnedLength =
-            ptrSenseData[7] + 8; // offset 7 has additional length. +8 is number of bytes to get to a total length
-    M_USE_UNUSED(senseDataLength);
-    if (format == SCSI_SENSE_DEFER_ERR_FIXED)
+    if (senseDataLength >= 8)
     {
-        senseFields->deferredError = true;
-    }
-    else
-    {
-        senseFields->deferredError = false;
-    }
-    senseFields->fixedFormat              = true;
-    senseFields->validStructure           = true;
-    senseFields->valid                    = ptrSenseData[0] & BIT7;
-    senseFields->filemark                 = ptrSenseData[2] & BIT7;
-    senseFields->endOfMedia               = ptrSenseData[2] & BIT6;
-    senseFields->illegalLengthIndication  = ptrSenseData[2] & BIT5;
-    senseFields->senseDataOverflow        = ptrSenseData[2] & BIT4;
-    senseFields->scsiStatusCodes.format   = format;
-    senseFields->scsiStatusCodes.senseKey = M_Nibble0(ptrSenseData[2]);
+        uint8_t  format = ptrSenseData[0] & SENSE_DATA_FORMAT_MASK;
+        uint16_t returnedLength = 0;
+        if (format == SCSI_SENSE_DEFER_ERR_FIXED)
+        {
+            senseFields->deferredError = true;
+        }
+        else
+        {
+            senseFields->deferredError = false;
+        }
+        senseFields->fixedFormat              = true;
+        senseFields->validStructure           = true;
+        senseFields->valid                    = ptrSenseData[0] & BIT7;
+        senseFields->filemark                 = ptrSenseData[2] & BIT7;
+        senseFields->endOfMedia               = ptrSenseData[2] & BIT6;
+        senseFields->illegalLengthIndication  = ptrSenseData[2] & BIT5;
+        senseFields->senseDataOverflow        = ptrSenseData[2] & BIT4;
+        senseFields->scsiStatusCodes.format   = format;
+        senseFields->scsiStatusCodes.senseKey = M_Nibble0(ptrSenseData[2]);
 
-    // IMPORTANT: Always extract Information field bytes [3-6] regardless of valid bit
-    // Some SATLs (e.g., PMCS HPE controllers) populate this field with ATA register data
-    // (COUNT, STATUS, ERROR, DEVICE) but don't set the valid bit (bit 7 of byte 0).
-    // sat_helper.c will use fixedSenseHack flags to decide whether to trust this field.
-    senseFields->fixedInformation =
-        bytes_To_Uint32(ptrSenseData[3], ptrSenseData[4], ptrSenseData[5], ptrSenseData[6]);
+        // IMPORTANT: Always extract Information field bytes [3-6] regardless of valid bit
+        // Some SATLs (e.g., PMCS HPE controllers) populate this field with ATA register data
+        // (COUNT, STATUS, ERROR, DEVICE) but don't set the valid bit (bit 7 of byte 0).
+        // sat_helper.c will use fixedSenseHack flags to decide whether to trust this field.
+        senseFields->fixedInformation =
+            bytes_To_Uint32(ptrSenseData[3], ptrSenseData[4], ptrSenseData[5], ptrSenseData[6]);
 
-    if (returnedLength > 8)
-    {
-        if (returnedLength >= 11)
+        returnedLength = ptrSenseData[7] + 8; // offset 7 has additional length. +8 is number of bytes to get to a total length
+
+        // byte 7 reports the total sense data available (not how much was actually returned), so every access
+        // below it must be gated on both the real buffer size and the device reported size.
+        if (senseDataLength >= 12 && returnedLength >= 12)
         {
             senseFields->fixedCommandSpecificInformation =
                 bytes_To_Uint32(ptrSenseData[8], ptrSenseData[9], ptrSenseData[10], ptrSenseData[11]);
         }
-        senseFields->scsiStatusCodes.asc  = ptrSenseData[12];
-        senseFields->scsiStatusCodes.ascq = ptrSenseData[13];
-        senseFields->scsiStatusCodes.fru  = ptrSenseData[14];
-        if (returnedLength >= 18)
+        if (senseDataLength >= 13 && returnedLength >= 13)
         {
-            fill_Sense_Key_Specific(&ptrSenseData[15], senseFields->scsiStatusCodes.senseKey, &senseFields->senseKeySpecificInformation);
+            senseFields->scsiStatusCodes.asc = ptrSenseData[12];
         }
-        if (returnedLength > 18)
+        if (senseDataLength >= 14 && returnedLength >= 14)
+        {
+            senseFields->scsiStatusCodes.ascq = ptrSenseData[13];
+        }
+        if (senseDataLength >= 15 && returnedLength >= 15)
+        {
+            senseFields->scsiStatusCodes.fru = ptrSenseData[14];
+        }
+        if (senseDataLength >= 18 && returnedLength >= 18)
+        {
+            fill_Sense_Key_Specific(&ptrSenseData[15], senseFields->scsiStatusCodes.senseKey,
+                &senseFields->senseKeySpecificInformation);
+        }
+        if (senseDataLength > 18 && returnedLength > 18)
         {
             senseFields->additionalDataAvailable = true;
             senseFields->additionalDataOffset    = UINT8_C(18);
@@ -1497,9 +1509,20 @@ static void fill_Descriptor_Format_Sense_Data_Fields(const uint8_t* M_NONNULL pt
                                                  uint32_t                 senseDataLength,
                                                  ptrSenseDataFields       senseFields)
 {
-    uint8_t  format = ptrSenseData[0] & 0x7F;
-    uint16_t returnedLength =
-            ptrSenseData[7] + 8; // offset 7 has additional length. +8 is number of bytes to get to a total length
+    // Descriptor sense has an 8-byte header per SPC; anything shorter is malformed and is not parsed (same
+    // treatment as the fixed format, whose single >= 8 gate leaves the struct untouched).
+    if (senseDataLength < UINT32_C(8))
+    {
+        return;
+    }
+    uint8_t  format = ptrSenseData[0] & SENSE_DATA_FORMAT_MASK;
+    uint16_t returnedLength = ptrSenseData[7] + UINT32_C(8); // offset 7 has additional length. +8 gets to total
+    if (M_STATIC_CAST(uint32_t, returnedLength) > senseDataLength)
+    {
+        // Drives report the total available sense data here, not necessarily what fits in the caller's buffer, so
+        // cap at the owned extent before any descriptor math.
+        returnedLength = M_STATIC_CAST(uint16_t, senseDataLength);
+    }
     uint8_t descriptorLength         = UINT8_C(0); // for descriptor format sense data
     uint8_t numOfProgressIndications = UINT8_C(0);
     uint8_t numOfForwardedSenseData  = UINT8_C(0);
@@ -1525,9 +1548,19 @@ static void fill_Descriptor_Format_Sense_Data_Fields(const uint8_t* M_NONNULL pt
     {
         uint8_t descriptorType = ptrSenseData[offset];
         descriptorLength       = ptrSenseData[offset + 1];
+        // A descriptor that claims more bytes than we own is a truncated report; stop parsing before any
+        // payload read that could go out of the buffer.
+        if (offset + M_STATIC_CAST(uint32_t, descriptorLength) + UINT32_C(2) > returnedLength)
+        {
+            break;
+        }
         switch (descriptorType)
         {
         case SENSE_DESCRIPTOR_INFORMATION:
+            if (offset + UINT32_C(12) > returnedLength) // reads up to offset+11
+            {
+                break;
+            }
             senseFields->valid                 = ptrSenseData[offset + 2] & BIT7;
             senseFields->descriptorInformation = M_BytesTo8ByteValue(
                 ptrSenseData[offset + 4], ptrSenseData[offset + 5], ptrSenseData[offset + 6],
@@ -1535,23 +1568,43 @@ static void fill_Descriptor_Format_Sense_Data_Fields(const uint8_t* M_NONNULL pt
                 ptrSenseData[offset + 10], ptrSenseData[offset + 11]);
             break;
         case SENSE_DESCRIPTOR_COMMAND_SPECIFIC_INFORMATION:
+            if (offset + UINT32_C(12) > returnedLength) // reads up to offset+11
+            {
+                break;
+            }
             senseFields->descriptorCommandSpecificInformation = M_BytesTo8ByteValue(
                 ptrSenseData[offset + 4], ptrSenseData[offset + 5], ptrSenseData[offset + 6],
                 ptrSenseData[offset + 7], ptrSenseData[offset + 8], ptrSenseData[offset + 9],
                 ptrSenseData[offset + 10], ptrSenseData[offset + 11]);
             break;
         case SENSE_DESCRIPTOR_SENSE_KEY_SPECIFIC:
+            if (offset + UINT32_C(7) > returnedLength) // fill_Sense_Key_Specific reads 3 bytes from offset+4
+            {
+                break;
+            }
             fill_Sense_Key_Specific(&ptrSenseData[offset + 4], senseFields->scsiStatusCodes.senseKey, &senseFields->senseKeySpecificInformation);
             break;
         case SENSE_DESCRIPTOR_FIELD_REPLACEABLE_UNIT:
+            if (offset + UINT32_C(4) > returnedLength) // reads offset+3
+            {
+                break;
+            }
             senseFields->scsiStatusCodes.fru = ptrSenseData[offset + 3];
             break;
         case SENSE_DESCRIPTOR_STREAM_COMMANDS:
+            if (offset + UINT32_C(4) > returnedLength) // reads offset+3
+            {
+                break;
+            }
             senseFields->filemark                = ptrSenseData[offset + 3] & BIT7;
             senseFields->endOfMedia              = ptrSenseData[offset + 3] & BIT6;
             senseFields->illegalLengthIndication = ptrSenseData[offset + 3] & BIT5;
             break;
         case SENSE_DESCRIPTOR_BLOCK_COMMANDS:
+            if (offset + UINT32_C(4) > returnedLength) // reads offset+3
+            {
+                break;
+            }
             senseFields->illegalLengthIndication = ptrSenseData[offset + 3] & BIT5;
             break;
         case SENSE_DESCRIPTOR_OSD_OBJECT_IDENTIFICATION:
@@ -1570,6 +1623,10 @@ static void fill_Descriptor_Format_Sense_Data_Fields(const uint8_t* M_NONNULL pt
                                             // 252 in the first place.
             break;
         case SENSE_DESCRIPTOR_ATA_STATUS_RETURN:
+            if (offset + UINT32_C(14) > returnedLength) // reads up to offset+13
+            {
+                break;
+            }
             senseFields->ataStatusReturnDescriptor.valid          = true;
             senseFields->ataStatusReturnDescriptor.extend         = ptrSenseData[offset + 2] & BIT0;
             senseFields->ataStatusReturnDescriptor.error          = ptrSenseData[offset + 3];
@@ -1608,6 +1665,10 @@ static void fill_Descriptor_Format_Sense_Data_Fields(const uint8_t* M_NONNULL pt
             }
             break;
         case SENSE_DESCRIPTOR_DIRECT_ACCESS_BLOCK_DEVICE:
+            if (offset + UINT32_C(24) > returnedLength) // reads up to offset+23
+            {
+                break;
+            }
             senseFields->valid                                             = ptrSenseData[offset + 2] & BIT7;
             senseFields->illegalLengthIndication                           = ptrSenseData[offset + 2] & BIT5;
             fill_Sense_Key_Specific(&ptrSenseData[offset + 4], senseFields->scsiStatusCodes.senseKey, &senseFields->senseKeySpecificInformation);
@@ -1627,6 +1688,10 @@ static void fill_Descriptor_Format_Sense_Data_Fields(const uint8_t* M_NONNULL pt
                                             // 252 in the first place.
             break;
         case SENSE_DESCRIPTOR_MICROCODE_ACTIVATION:
+            if (offset + UINT32_C(8) > returnedLength) // reads up to offset+7
+            {
+                break;
+            }
             senseFields->microCodeActivation.valid = true;
             senseFields->microCodeActivation.microcodeActivationTimeSeconds =
                 M_BytesTo2ByteValue(ptrSenseData[offset + 6], ptrSenseData[offset + 7]);
@@ -1654,7 +1719,7 @@ OPENSEA_TRANSPORT_API void get_Sense_Data_Fields(const uint8_t* M_NONNULL ptrSen
 
     if (ptrSenseData != M_NULLPTR && senseDataLength > 0 && senseFields != M_NULLPTR)
     {
-        uint8_t  format = ptrSenseData[0] & 0x7F; // Stripping the last bit so we just get the format
+        uint8_t  format = ptrSenseData[0] & SENSE_DATA_FORMAT_MASK;
         M_INITIALIZE_STRUCTURE(senseFields, sizeof(senseDataFields));
         switch (format)
         {
@@ -1668,6 +1733,19 @@ OPENSEA_TRANSPORT_API void get_Sense_Data_Fields(const uint8_t* M_NONNULL ptrSen
         case SCSI_SENSE_DEFER_ERR_DESC:
         case SCSI_SENSE_CUR_INFO_DESC:
             fill_Descriptor_Format_Sense_Data_Fields(ptrSenseData, senseDataLength, senseFields);
+            break;
+        case SCSI_SENSE_RESERVED_74H:
+        case SCSI_SENSE_RESERVED_75H:
+        case SCSI_SENSE_RESERVED_76H:
+        case SCSI_SENSE_RESERVED_77H:
+        case SCSI_SENSE_RESERVED_78H:
+        case SCSI_SENSE_RESERVED_79H:
+        case SCSI_SENSE_RESERVED_7AH:
+        case SCSI_SENSE_RESERVED_7BH:
+        case SCSI_SENSE_RESERVED_7CH:
+        case SCSI_SENSE_RESERVED_7DH:
+        case SCSI_SENSE_RESERVED_7EH:
+            // Reserved sense data format. Nothing we can do here
             break;
         case SCSI_SENSE_VENDOR_SPECIFIC:
             // vendor specific format and meaning. Nothing we can do here
@@ -2116,7 +2194,7 @@ OPENSEA_TRANSPORT_API uint16_t get_Returned_Sense_Data_Length(const uint8_t* M_N
         return 0;
     }
 
-    format = pbuf[0] & 0x7F; // Stripping the last bit so we just get the format
+    format = pbuf[0] & SENSE_DATA_FORMAT_MASK;
 
     switch (format)
     {
@@ -3219,7 +3297,7 @@ M_PARAM_RW(1) OPENSEA_TRANSPORT_API eReturnValues fill_In_Device_Info(tDevice* d
                            // interface and it can be run through the usb_hacks file instead.
             }
         }
-        
+
         device->drive_info.scsiVersion = get_SCSI_Version_From_Raw_Inquiry(inq_buf, INQ_RETURN_DATA_LENGTH);
 
         // set the media type as best we can
@@ -5463,11 +5541,14 @@ OPENSEA_TRANSPORT_API void get_SBC_Mode_Header_Blk_Desc_Fields(bool             
             {
                 *blockDescriptorLenth = tempBlockDescriptorLength;
             }
-            if (tempBlockDescriptorLength > UINT8_C(0))
+            // The descriptor length is device reported; only parse it if it actually fits in the buffer.
+            if ((tempBlockDescriptorLength > UINT8_C(0)) &&
+                (totalDataLen >= (M_STATIC_CAST(uint32_t, MODE_PARAMETER_HEADER_6_LEN) + 
+                                  M_STATIC_CAST(uint32_t, tempBlockDescriptorLength))))
             {
                 uint32_t tempNumBlocks = UINT32_C(0);
                 uint32_t tempBlockLen  = UINT32_C(0);
-                get_mode_short_block_descriptor_fields(ptr + MODE_PARAMETER_HEADER_10_LEN, tempBlockDescriptorLength,
+                get_mode_short_block_descriptor_fields(ptr + MODE_PARAMETER_HEADER_6_LEN, tempBlockDescriptorLength,
                                                        &tempNumBlocks, &tempBlockLen);
                 if (numberOfBlocks != M_NULLPTR)
                 {
@@ -5493,7 +5574,10 @@ OPENSEA_TRANSPORT_API void get_SBC_Mode_Header_Blk_Desc_Fields(bool             
             {
                 *blockDescriptorLenth = tempBlockDescriptorLength;
             }
-            if (tempBlockDescriptorLength > UINT16_C(0))
+            // The descriptor length is device reported; only parse it if it actually fits in the buffer.
+            if ((tempBlockDescriptorLength > UINT16_C(0)) &&
+                (totalDataLen >= (M_STATIC_CAST(uint32_t, MODE_PARAMETER_HEADER_10_LEN) + 
+                M_STATIC_CAST(uint32_t, tempBlockDescriptorLength))))
             {
                 if (tempLLBA)
                 {

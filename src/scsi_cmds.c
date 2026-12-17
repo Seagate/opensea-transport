@@ -314,8 +314,12 @@ eReturnValues private_SCSI_Send_CDB(ScsiIoCtx* M_NONNULL scsiIoCtx, ptrSenseData
     if (scsiIoCtx->psense)
     {
         print_tDevice_Verbose_String(scsiIoCtx->device, VERBOSITY_COMMAND_VERBOSE, "\n  Sense Data Buffer:\n");
+        // The drive-declared sense length reports the total available data, not what fits in this caller's
+        // buffer, so clamp it before dumping.
+        uint32_t sensePrintLength =
+            M_Min(get_Returned_Sense_Data_Length(scsiIoCtx->psense), scsiIoCtx->senseDataSize);
         print_tDevice_Data_Buffer(scsiIoCtx->device, VERBOSITY_COMMAND_VERBOSE, scsiIoCtx->psense,
-                                  get_Returned_Sense_Data_Length(scsiIoCtx->psense), false);
+                                  sensePrintLength, false);
         print_tDevice_Verbose_String(scsiIoCtx->device, VERBOSITY_COMMAND_VERBOSE, "\n");
     }
 
