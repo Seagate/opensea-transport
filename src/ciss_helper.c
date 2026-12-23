@@ -123,7 +123,9 @@ static bool supports_CISS_IOCTLs(int fd)
     return supported;
 }
 
-#    define OS_CISS_HANDLE_MAX_LENGTH 20
+//! \brief maximum CISS handle name length. Assumes up to 5 digit wide controller and device numbers 
+//! (e.g., /dev/cciss/c12345d12345)
+#    define OS_CISS_HANDLE_MAX_LENGTH 32
 
 // creates /dev/sg? or /dev/cciss/c?d? or /dev/ciss/?
 static bool create_OS_CISS_Handle_Name(const char* input, char* osHandle)
@@ -1125,7 +1127,7 @@ M_PARAM_RW(2) eReturnValues get_CISS_RAID_Device(const char* M_NONNULL filename,
             if (!(device->dFlags & HANDLE_REQUIRE_EXCLUSIVE_ACCESS) && device->os_info.cissDeviceData->cissHandle < 0)
             {
                 // Try again without exclusive since it was not required, just recommended
-                handleFlags |= ~O_EXCL;
+                handleFlags &= ~O_EXCL;
                 device->os_info.cissDeviceData->cissHandle = open(handlePtr, handleFlags);
             }
             if (device->os_info.cissDeviceData->cissHandle >= 0)
@@ -1178,6 +1180,7 @@ M_PARAM_RW(2) eReturnValues get_CISS_RAID_Device(const char* M_NONNULL filename,
             else
             {
                 ret = FILE_OPEN_ERROR;
+                safe_free_ciss_dev_info(&device->os_info.cissDeviceData);
             }
         }
     }
@@ -1518,7 +1521,7 @@ eReturnValues get_CISS_RAID_Device_List(tDevice* M_NONNULL const       ptrToDevi
                         if (SUCCESS == get_CISS_Physical_LUN_Count(fd, &countDevsOnThisHandle))
                         {
                             // from here we need to do get_CISS_Device on each of these available physical LUNs
-                            for (uint32_t currentDev = UINT32_C(0); currentDev < countDevsOnThisHandle; ++currentDev)
+                            for (uint32_t currentDev = UINT32_C(0); currentDev < countDevsOnThisHandle && found < numberOfDevices; ++currentDev)
                             {
                                 DECLARE_ZERO_INIT_ARRAY(char, handle, CISS_HANDLE_MAX_LENGTH);
                                 // handle is formatted as "ciss:os_handle:driveNumber" NOTE: osHandle is everything
