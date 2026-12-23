@@ -4309,7 +4309,7 @@ OPENSEA_TRANSPORT_API eReturnValues get_Device_Count(uint32_t* M_NONNULL numberO
     raidTypeHint        raidHint;
     M_INITIALIZE_STRUCTURE(&raidHint, sizeof(raidTypeHint));
     // need to check if existing sg/sd handles are attached to hpsa or smartpqi drives in addition to /dev/cciss devices
-    struct dirent** ccisslist;
+    struct dirent** ccisslist = M_NULLPTR;
     uint32_t        num_ccissdevs = UINT32_C(0);
     scandirresult                 = scandir("/dev", &ccisslist, ciss_filter, sortFunc);
     if (scandirresult >= 0)
@@ -4525,7 +4525,7 @@ OPENSEA_TRANSPORT_API eReturnValues get_Device_List(tDevice* M_NONNULL const ptr
     safe_free_dirent(M_REINTERPRET_CAST(struct dirent**, &namelist));
     safe_free_dirent(M_REINTERPRET_CAST(struct dirent**, &nvmenamelist));
 
-    struct dirent** ccisslist;
+    struct dirent** ccisslist = M_NULLPTR;
     int             num_ccissdevs = scandir("/dev", &ccisslist, ciss_filter, sortFunc);
     if (num_ccissdevs > 0)
     {
@@ -4767,6 +4767,14 @@ M_PARAM_RW(1) OPENSEA_TRANSPORT_API eReturnValues close_Device(tDevice* dev)
     }
 }
 
+//! \brief Kernel (core.c, nvme_execute_rq): 0 = success; >0 = the CQE status field as
+//! returned by the drive, phase bit already stripped (nvme_try_complete_req: >> 1):
+//! SC@7:0, SCT@10:8, CRD@12:11, M@13, DNR@14. << 17 places it in the raw CQE DW3
+//! positions (SF 31:17) that get_NVMe_Status() decodes (SC@24:17, SCT@27:25).
+//! CID is not returned so the low word stays zero. A positive value means the drive
+//! FAILED the command; set_NVMe_Last_Completion() maps it to eReturnValues.
+#define LINUX_NVME_STATUS_SHIFT_TO_SPEC_POSITION (17)
+
 M_PARAM_RW(1) eReturnValues send_NVMe_IO(nvmeCmdCtx* M_NONNULL nvmeIoCtx)
 {
 #if !defined(DISABLE_NVME_PASSTHROUGH)
@@ -4834,11 +4842,31 @@ M_PARAM_RW(1) eReturnValues send_NVMe_IO(nvmeCmdCtx* M_NONNULL nvmeIoCtx)
                     print_tDevice_Verbose_Formatted_String(nvmeIoCtx->device, VERBOSITY_COMMAND_VERBOSE, "%d", error);
                 }
             }
-            nvmeIoCtx->commandCompletionData.dw3Valid     = true;
-            nvmeIoCtx->commandCompletionData.dw0Valid     = true;
-            nvmeIoCtx->commandCompletionData.statusAndCID = C_CAST(uint32_t, ioctlResult)
-                                                            << 17; // shift into place since we don't get the phase tag
-                                                                   // or command ID bits and these are the status field
+            // NOTE: a negative return is an OS-level error (kernel error in lieu of controller
+            // response), so NO CQE was returned; dw3Valid/dw0Valid stay false and
+            // set_NVMe_Last_Completion() clears whatever the previous command left behind. We
+            // must not fabricate an NVMe status from the errno value.
+        }
+        else
+        {
+            // Kernel (drivers/nvme/host/core.c, nvme_execute_rq): 0 = success; >0 = the CQE
+            // status field as returned by the drive, with the phase bit already stripped
+            // (nvme.h, nvme_try_complete_req: rq->status = le16_to_cpu(status) >> 1). So a
+            // positive return has SC@7:0, SCT@10:8, CRD@12:11, M@13, DNR@14; shifting << 17
+            // places it in the raw CQE DW3 positions (SF 31:17) that get_NVMe_Status() decodes
+            // (SC@24:17, SCT@27:25). CID is not returned by the ioctl, so the low word stays
+            // zero. A positive value therefore means the drive FAILED the command; the
+            // completion decode in set_NVMe_Last_Completion() maps it to the proper eReturnValues.
+            nvmeIoCtx->commandCompletionData.dw3Valid = true;
+            if (ioctlResult > 0)
+            {
+                nvmeIoCtx->commandCompletionData.statusAndCID =
+                    C_CAST(uint32_t, C_CAST(uint16_t, ioctlResult)) << LINUX_NVME_STATUS_SHIFT_TO_SPEC_POSITION;
+            }
+            // On a >= 0 return the kernel writes back CDW0 before returning (ioctl.c
+            // put_user(result, &ucmd->result)), so capture the command-specific result.
+            nvmeIoCtx->commandCompletionData.dw0Valid        = true;
+            nvmeIoCtx->commandCompletionData.commandSpecific = adminCmd.result;
         }
         break;
     case NVM_CMD:
@@ -4856,7 +4884,7 @@ M_PARAM_RW(1) eReturnValues send_NVMe_IO(nvmeCmdCtx* M_NONNULL nvmeIoCtx)
             nvmCmd.rsvd     = RESERVED;
             nvmCmd.metadata = C_CAST(uint64_t, C_CAST(uintptr_t, nvmeIoCtx->cmd.nvmCmd.metadata));
             nvmCmd.addr     = C_CAST(uint64_t, C_CAST(uintptr_t, nvmeIoCtx->ptrData));
-            nvmCmd.slba     = M_DWordsTo8ByteValue(nvmeIoCtx->cmd.nvmCmd.cdw11, nvmeIoCtx->cmd.nvmCmd.cdw10);
+            nvmCmd.slba     = dwords_To_Uint64(nvmeIoCtx->cmd.nvmCmd.cdw11, nvmeIoCtx->cmd.nvmCmd.cdw10);
             nvmCmd.dsmgmt   = nvmeIoCtx->cmd.nvmCmd.cdw13;
             nvmCmd.reftag   = nvmeIoCtx->cmd.nvmCmd.cdw14;
             nvmCmd.apptag   = M_Word0(nvmeIoCtx->cmd.nvmCmd.cdw15);
@@ -4886,10 +4914,27 @@ M_PARAM_RW(1) eReturnValues send_NVMe_IO(nvmeCmdCtx* M_NONNULL nvmeIoCtx)
                                                                error);
                     }
                 }
-                // TODO: How do we set the command specific result on read/write?
-                nvmeIoCtx->commandCompletionData.statusAndCID =
-                    C_CAST(uint32_t, ioctlResult) << 17; // shift into place since we don't get the phase tag or command
-                                                         // ID bits and these are the status field
+                // NOTE: a negative return is an OS-level error, so NO CQE was returned; dw3Valid
+                // stays false and set_NVMe_Last_Completion() clears the previous command's result.
+                // We must not fabricate an NVMe status from the errno value.
+            }
+            else
+            {
+                // Kernel (core.c, nvme_execute_rq): 0 = success; >0 = the CQE status field as
+                // returned by the drive, phase bit already stripped (nvme_try_complete_req: >> 1):
+                // SC@7:0, SCT@10:8, CRD@12:11, M@13, DNR@14. << 17 places it in the raw CQE DW3
+                // positions (SF 31:17) that get_NVMe_Status() decodes (SC@24:17, SCT@27:25).
+                // CID is not returned so the low word stays zero. A positive value means the drive
+                // FAILED the command; set_NVMe_Last_Completion() maps it to eReturnValues.
+                nvmeIoCtx->commandCompletionData.dw3Valid = true;
+                if (ioctlResult > 0)
+                {
+                    nvmeIoCtx->commandCompletionData.statusAndCID =
+                        C_CAST(uint32_t, C_CAST(uint16_t, ioctlResult)) << LINUX_NVME_STATUS_SHIFT_TO_SPEC_POSITION;
+                }
+                // TODO: How do we set the command specific result on read/write? The
+                // NVME_IOCTL_SUBMIT_IO struct (nvme_user_io) has no result field, so the kernel
+                // does not return CDW0 on this path.
             }
             break;
         default:
@@ -4942,11 +4987,28 @@ M_PARAM_RW(1) eReturnValues send_NVMe_IO(nvmeCmdCtx* M_NONNULL nvmeIoCtx)
                                                                error);
                     }
                 }
+                // NOTE: a negative return is an OS-level error, so NO CQE was returned; dw3Valid
+                // stays false and set_NVMe_Last_Completion() clears the previous command's result.
+                // We must not fabricate an NVMe status from the errno value.
+            }
+            else
+            {
+                // Kernel (core.c, nvme_execute_rq): 0 = success; >0 = the CQE status field as
+                // returned by the drive, phase bit already stripped (nvme_try_complete_req: >> 1):
+                // SC@7:0, SCT@10:8, CRD@12:11, M@13, DNR@14. << 17 places it in the raw CQE DW3
+                // positions (SF 31:17) that get_NVMe_Status() decodes (SC@24:17, SCT@27:25).
+                // CID is not returned so the low word stays zero. A positive value means the drive
+                // FAILED the command; set_NVMe_Last_Completion() maps it to eReturnValues.
                 nvmeIoCtx->commandCompletionData.dw3Valid = true;
-                nvmeIoCtx->commandCompletionData.dw0Valid = true;
-                nvmeIoCtx->commandCompletionData.statusAndCID =
-                    C_CAST(uint32_t, ioctlResult) << 17; // shift into place since we don't get the phase tag or command
-                                                         // ID bits and these are the status field
+                if (ioctlResult > 0)
+                {
+                    nvmeIoCtx->commandCompletionData.statusAndCID =
+                        C_CAST(uint32_t, C_CAST(uint16_t, ioctlResult)) << LINUX_NVME_STATUS_SHIFT_TO_SPEC_POSITION;
+                }
+                // On a >= 0 return the kernel writes back CDW0 before returning (ioctl.c
+                // put_user(cmd.result, &ucmd->result)), so capture the command-specific result.
+                nvmeIoCtx->commandCompletionData.dw0Valid        = true;
+                nvmeIoCtx->commandCompletionData.commandSpecific = passThroughCmd->result;
             }
 #    else
             ret = OS_COMMAND_NOT_AVAILABLE;
