@@ -1690,7 +1690,8 @@ OPENSEA_TRANSPORT_API eReturnValues ata_Write(const tDevice* M_NONNULL device,
     if (forceUnitAccess && !writeDMAFUA && SUCCESS == ret)
     {
         // The synchronous commands in here are not able to set a bit for this, so the closest thing is to issue a
-        // read-verify to force cached data to the media ahead of the read
+        // read-verify after the write (it forces the cached data for the range out to the media first,
+        // which is the FUA semantics requested)
         ret = ata_Read_Verify(device, lba, dataSize / get_Device_BlockSize(device));
     }
     return ret;
@@ -2070,9 +2071,12 @@ OPENSEA_TRANSPORT_API eReturnValues scsi_Write(const tDevice* M_NONNULL device,
         ret = determine_scsi_read_write_cmd(M_CONST_CAST(tDevice*, device), SCSI_WRITE_CMD, lba, fua, sectors, ptrData,
                                             dataSize);
     }
-    if (forceUnitAccess && !device->drive_info.dpoFUA)
+    if (SUCCESS == ret && forceUnitAccess && !device->drive_info.dpoFUA)
     {
-        // send verify after write since FUA is not available
+        // Send verify after the write since FUA is not available. Per SBC-5 4.15.8, a verify medium operation
+        // must first write any more-recent cached data for the accessed LBAs out to the medium, then verifies
+        // from the medium - the same semantics as ATA READ VERIFY, and this is exactly the translation SAT
+        // prescribes (SAT 9.23a) for a SCSI write with FUA=1 to an ATA device.
         ret = scsi_Verify(device, lba, dataSize / get_Device_BlockSize(device));
     }
     return ret;
