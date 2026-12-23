@@ -2194,6 +2194,7 @@ M_PARAM_RW(1) eReturnValues send_NVMe_IO(nvmeCmdCtx* M_NONNULL nvmeIoCtx)
             nvmeIoCtx->commandCompletionData.commandSpecific = nvmCompletion->DW0;
             nvmeIoCtx->commandCompletionData.dw1Reserved     = nvmCompletion->DW1;
             nvmeIoCtx->commandCompletionData.sqIDandHeadPtr  = nvmCompletion->DW2;
+            // DW3 is the raw CQE DW3 (Status Field 31:17, Phase Tag 16, CID 15:0 per NVMe base 2.2 Figure 98).
             nvmeIoCtx->commandCompletionData.statusAndCID    = nvmCompletion->DW3;
             nvmeIoCtx->commandCompletionData.dw0Valid        = true;
             nvmeIoCtx->commandCompletionData.dw1Valid        = true;

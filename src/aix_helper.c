@@ -3302,8 +3302,11 @@ M_PARAM_RW(1) eReturnValues send_NVMe_IO(nvmeCmdCtx* M_NONNULL nvmeIoCtx)
         nvmeIoCtx->commandCompletionData.dw3Valid = true;
         nvmeIoCtx->commandCompletionData.dw0 =
             nvmePassthrough.resp.dword_0; // TODO: Is this returned in host endianness or does it need swapping?
-        nvmeIoCtx->commandCompletionData.dw3 = M_WordsTo4ByteValue(
-            nvmePassthrough.resp.status, 0); // phase is cleared, command identifier is not available
+        // CQE DW3 layout per NVMe base 2.2 Figure 98: Status Field bits 31:17, Phase Tag bit 16, CID bits 15:0.
+        // AIX supplies only the 16-bit status field (high word); phase is not tracked and the command identifier
+        // is not available, so the low word is zeroed.
+        nvmeIoCtx->commandCompletionData.dw3 = words_To_Uint32(
+            M_STATIC_CAST(uint16_t, nvmePassthrough.resp.status), UINT16_C(0));
     }
 
     if (nvmeIoCtx->device->delay_io)

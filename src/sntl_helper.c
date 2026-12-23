@@ -1077,28 +1077,28 @@ static eReturnValues sntl_Translate_Device_Identification_VPD_Page_83h(const tDe
             naaDesignator[1]  = 3; // designator type 3, associated with logical unit
             naaDesignator[2]  = RESERVED;
             naaDesignator[3]  = 16; // 16 bytes for the ext designator
-            naaDesignator[4]  = M_NibblesTo1ByteValue(6, M_Nibble1(device->drive_info.IdentifyData.nvme.ctrl.ieee[0]));
-            naaDesignator[5]  = M_NibblesTo1ByteValue(M_Nibble0(device->drive_info.IdentifyData.nvme.ctrl.ieee[0]),
+            naaDesignator[4]  = nibbles_To_Byte(6, M_Nibble1(device->drive_info.IdentifyData.nvme.ctrl.ieee[0]));
+            naaDesignator[5]  = nibbles_To_Byte(M_Nibble0(device->drive_info.IdentifyData.nvme.ctrl.ieee[0]),
                                                       M_Nibble1(device->drive_info.IdentifyData.nvme.ctrl.ieee[1]));
-            naaDesignator[6]  = M_NibblesTo1ByteValue(M_Nibble0(device->drive_info.IdentifyData.nvme.ctrl.ieee[1]),
+            naaDesignator[6]  = nibbles_To_Byte(M_Nibble0(device->drive_info.IdentifyData.nvme.ctrl.ieee[1]),
                                                       M_Nibble1(device->drive_info.IdentifyData.nvme.ctrl.ieee[2]));
-            naaDesignator[7]  = M_NibblesTo1ByteValue(M_Nibble0(device->drive_info.IdentifyData.nvme.ctrl.ieee[2]),
+            naaDesignator[7]  = nibbles_To_Byte(M_Nibble0(device->drive_info.IdentifyData.nvme.ctrl.ieee[2]),
                                                       M_Nibble1(device->drive_info.IdentifyData.nvme.ns.eui64[0]));
-            naaDesignator[8]  = M_NibblesTo1ByteValue(M_Nibble0(device->drive_info.IdentifyData.nvme.ns.eui64[0]),
+            naaDesignator[8]  = nibbles_To_Byte(M_Nibble0(device->drive_info.IdentifyData.nvme.ns.eui64[0]),
                                                       M_Nibble1(device->drive_info.IdentifyData.nvme.ns.eui64[1]));
-            naaDesignator[9]  = M_NibblesTo1ByteValue(M_Nibble0(device->drive_info.IdentifyData.nvme.ns.eui64[1]),
+            naaDesignator[9]  = nibbles_To_Byte(M_Nibble0(device->drive_info.IdentifyData.nvme.ns.eui64[1]),
                                                       M_Nibble1(device->drive_info.IdentifyData.nvme.ns.eui64[2]));
-            naaDesignator[10] = M_NibblesTo1ByteValue(M_Nibble0(device->drive_info.IdentifyData.nvme.ns.eui64[2]),
+            naaDesignator[10] = nibbles_To_Byte(M_Nibble0(device->drive_info.IdentifyData.nvme.ns.eui64[2]),
                                                       M_Nibble1(device->drive_info.IdentifyData.nvme.ns.eui64[3]));
-            naaDesignator[11] = M_NibblesTo1ByteValue(M_Nibble0(device->drive_info.IdentifyData.nvme.ns.eui64[3]),
+            naaDesignator[11] = nibbles_To_Byte(M_Nibble0(device->drive_info.IdentifyData.nvme.ns.eui64[3]),
                                                       M_Nibble1(device->drive_info.IdentifyData.nvme.ns.eui64[4]));
-            naaDesignator[12] = M_NibblesTo1ByteValue(M_Nibble0(device->drive_info.IdentifyData.nvme.ns.eui64[4]),
+            naaDesignator[12] = nibbles_To_Byte(M_Nibble0(device->drive_info.IdentifyData.nvme.ns.eui64[4]),
                                                       M_Nibble1(device->drive_info.IdentifyData.nvme.ns.eui64[5]));
-            naaDesignator[13] = M_NibblesTo1ByteValue(M_Nibble0(device->drive_info.IdentifyData.nvme.ns.eui64[5]),
+            naaDesignator[13] = nibbles_To_Byte(M_Nibble0(device->drive_info.IdentifyData.nvme.ns.eui64[5]),
                                                       M_Nibble1(device->drive_info.IdentifyData.nvme.ns.eui64[6]));
-            naaDesignator[14] = M_NibblesTo1ByteValue(M_Nibble0(device->drive_info.IdentifyData.nvme.ns.eui64[6]),
+            naaDesignator[14] = nibbles_To_Byte(M_Nibble0(device->drive_info.IdentifyData.nvme.ns.eui64[6]),
                                                       M_Nibble1(device->drive_info.IdentifyData.nvme.ns.eui64[7]));
-            naaDesignator[15] = M_NibblesTo1ByteValue(M_Nibble0(device->drive_info.IdentifyData.nvme.ns.eui64[7]), 0);
+            naaDesignator[15] = nibbles_To_Byte(M_Nibble0(device->drive_info.IdentifyData.nvme.ns.eui64[7]), 0);
             naaDesignator[16] = 0;
             naaDesignator[17] = 0;
             naaDesignator[18] = 0;
@@ -1108,7 +1108,7 @@ static eReturnValues sntl_Translate_Device_Identification_VPD_Page_83h(const tDe
             naaDesignator[21] = 3; // designator type 3, associated with logical unit
             naaDesignator[22] = RESERVED;
             naaDesignator[23] = 8; // 8 bytes for the local designator
-            naaDesignator[24] = M_NibblesTo1ByteValue(3, M_Nibble0(device->drive_info.IdentifyData.nvme.ns.eui64[0]));
+            naaDesignator[24] = nibbles_To_Byte(3, M_Nibble0(device->drive_info.IdentifyData.nvme.ns.eui64[0]));
             naaDesignator[25] = device->drive_info.IdentifyData.nvme.ns.eui64[1];
             naaDesignator[26] = device->drive_info.IdentifyData.nvme.ns.eui64[2];
             naaDesignator[27] = device->drive_info.IdentifyData.nvme.ns.eui64[3];
@@ -1131,39 +1131,39 @@ static eReturnValues sntl_Translate_Device_Identification_VPD_Page_83h(const tDe
             naaDesignator[2] = RESERVED;
             naaDesignator[3] = 16; // 16 bytes following this
             naaDesignator[4] =
-                M_NibblesTo1ByteValue(6, M_Nibble3(le16_to_host(device->drive_info.IdentifyData.nvme.ctrl.vid)));
+                nibbles_To_Byte(6, M_Nibble3(le16_to_host(device->drive_info.IdentifyData.nvme.ctrl.vid)));
             naaDesignator[5] =
-                M_NibblesTo1ByteValue(M_Nibble2(le16_to_host(device->drive_info.IdentifyData.nvme.ctrl.vid)),
+                nibbles_To_Byte(M_Nibble2(le16_to_host(device->drive_info.IdentifyData.nvme.ctrl.vid)),
                                       M_Nibble1(le16_to_host(device->drive_info.IdentifyData.nvme.ctrl.vid)));
             naaDesignator[6] =
-                M_NibblesTo1ByteValue(M_Nibble0(le16_to_host(device->drive_info.IdentifyData.nvme.ctrl.vid)),
+                nibbles_To_Byte(M_Nibble0(le16_to_host(device->drive_info.IdentifyData.nvme.ctrl.vid)),
                                       M_Nibble1(C_CAST(uint8_t, device->drive_info.IdentifyData.nvme.ctrl.sn[0])));
             naaDesignator[7] =
-                M_NibblesTo1ByteValue(M_Nibble0(C_CAST(uint8_t, device->drive_info.IdentifyData.nvme.ctrl.sn[0])),
+                nibbles_To_Byte(M_Nibble0(C_CAST(uint8_t, device->drive_info.IdentifyData.nvme.ctrl.sn[0])),
                                       M_Nibble1(C_CAST(uint8_t, device->drive_info.IdentifyData.nvme.ctrl.sn[1])));
             naaDesignator[8] =
-                M_NibblesTo1ByteValue(M_Nibble0(C_CAST(uint8_t, device->drive_info.IdentifyData.nvme.ctrl.sn[1])),
+                nibbles_To_Byte(M_Nibble0(C_CAST(uint8_t, device->drive_info.IdentifyData.nvme.ctrl.sn[1])),
                                       M_Nibble1(C_CAST(uint8_t, device->drive_info.IdentifyData.nvme.ctrl.sn[2])));
             naaDesignator[9] =
-                M_NibblesTo1ByteValue(M_Nibble0(C_CAST(uint8_t, device->drive_info.IdentifyData.nvme.ctrl.sn[2])),
+                nibbles_To_Byte(M_Nibble0(C_CAST(uint8_t, device->drive_info.IdentifyData.nvme.ctrl.sn[2])),
                                       M_Nibble1(C_CAST(uint8_t, device->drive_info.IdentifyData.nvme.ctrl.sn[3])));
             naaDesignator[10] =
-                M_NibblesTo1ByteValue(M_Nibble0(C_CAST(uint8_t, device->drive_info.IdentifyData.nvme.ctrl.sn[3])),
+                nibbles_To_Byte(M_Nibble0(C_CAST(uint8_t, device->drive_info.IdentifyData.nvme.ctrl.sn[3])),
                                       M_Nibble1(C_CAST(uint8_t, device->drive_info.IdentifyData.nvme.ctrl.sn[4])));
             naaDesignator[11] =
-                M_NibblesTo1ByteValue(M_Nibble0(C_CAST(uint8_t, device->drive_info.IdentifyData.nvme.ctrl.sn[4])),
+                nibbles_To_Byte(M_Nibble0(C_CAST(uint8_t, device->drive_info.IdentifyData.nvme.ctrl.sn[4])),
                                       M_Nibble1(C_CAST(uint8_t, device->drive_info.IdentifyData.nvme.ctrl.sn[5])));
             naaDesignator[12] =
-                M_NibblesTo1ByteValue(M_Nibble0(C_CAST(uint8_t, device->drive_info.IdentifyData.nvme.ctrl.sn[5])),
+                nibbles_To_Byte(M_Nibble0(C_CAST(uint8_t, device->drive_info.IdentifyData.nvme.ctrl.sn[5])),
                                       M_Nibble1(C_CAST(uint8_t, device->drive_info.IdentifyData.nvme.ctrl.sn[6])));
             naaDesignator[13] =
-                M_NibblesTo1ByteValue(M_Nibble0(C_CAST(uint8_t, device->drive_info.IdentifyData.nvme.ctrl.sn[6])),
+                nibbles_To_Byte(M_Nibble0(C_CAST(uint8_t, device->drive_info.IdentifyData.nvme.ctrl.sn[6])),
                                       M_Nibble1(C_CAST(uint8_t, device->drive_info.IdentifyData.nvme.ctrl.sn[7])));
             naaDesignator[14] =
-                M_NibblesTo1ByteValue(M_Nibble0(C_CAST(uint8_t, device->drive_info.IdentifyData.nvme.ctrl.sn[7])),
+                nibbles_To_Byte(M_Nibble0(C_CAST(uint8_t, device->drive_info.IdentifyData.nvme.ctrl.sn[7])),
                                       M_Nibble1(C_CAST(uint8_t, device->drive_info.IdentifyData.nvme.ctrl.sn[8])));
             naaDesignator[15] =
-                M_NibblesTo1ByteValue(M_Nibble0(C_CAST(uint8_t, device->drive_info.IdentifyData.nvme.ctrl.sn[8])),
+                nibbles_To_Byte(M_Nibble0(C_CAST(uint8_t, device->drive_info.IdentifyData.nvme.ctrl.sn[8])),
                                       M_Nibble1(C_CAST(uint8_t, device->drive_info.IdentifyData.nvme.ctrl.sn[9])));
             naaDesignator[16] = M_Byte3(device->drive_info.namespaceID);
             naaDesignator[17] = M_Byte2(device->drive_info.namespaceID);
@@ -1175,24 +1175,24 @@ static eReturnValues sntl_Translate_Device_Identification_VPD_Page_83h(const tDe
             naaDesignator[22] = RESERVED;
             naaDesignator[23] = 8; // 8 bytes for the local designator
             naaDesignator[24] =
-                M_NibblesTo1ByteValue(3, M_Nibble3(le16_to_host(device->drive_info.IdentifyData.nvme.ctrl.vid)));
+                nibbles_To_Byte(3, M_Nibble3(le16_to_host(device->drive_info.IdentifyData.nvme.ctrl.vid)));
             naaDesignator[25] =
-                M_NibblesTo1ByteValue(M_Nibble2(le16_to_host(device->drive_info.IdentifyData.nvme.ctrl.vid)),
+                nibbles_To_Byte(M_Nibble2(le16_to_host(device->drive_info.IdentifyData.nvme.ctrl.vid)),
                                       M_Nibble1(le16_to_host(device->drive_info.IdentifyData.nvme.ctrl.vid)));
             naaDesignator[26] =
-                M_NibblesTo1ByteValue(M_Nibble0(le16_to_host(device->drive_info.IdentifyData.nvme.ctrl.vid)),
+                nibbles_To_Byte(M_Nibble0(le16_to_host(device->drive_info.IdentifyData.nvme.ctrl.vid)),
                                       M_Nibble1(C_CAST(uint8_t, device->drive_info.IdentifyData.nvme.ctrl.sn[0])));
             naaDesignator[27] =
-                M_NibblesTo1ByteValue(M_Nibble0(C_CAST(uint8_t, device->drive_info.IdentifyData.nvme.ctrl.sn[0])),
+                nibbles_To_Byte(M_Nibble0(C_CAST(uint8_t, device->drive_info.IdentifyData.nvme.ctrl.sn[0])),
                                       M_Nibble1(C_CAST(uint8_t, device->drive_info.IdentifyData.nvme.ctrl.sn[1])));
             naaDesignator[28] =
-                M_NibblesTo1ByteValue(M_Nibble0(C_CAST(uint8_t, device->drive_info.IdentifyData.nvme.ctrl.sn[1])),
+                nibbles_To_Byte(M_Nibble0(C_CAST(uint8_t, device->drive_info.IdentifyData.nvme.ctrl.sn[1])),
                                       M_Nibble1(C_CAST(uint8_t, device->drive_info.IdentifyData.nvme.ctrl.sn[2])));
             naaDesignator[29] =
-                M_NibblesTo1ByteValue(M_Nibble0(C_CAST(uint8_t, device->drive_info.IdentifyData.nvme.ctrl.sn[2])),
+                nibbles_To_Byte(M_Nibble0(C_CAST(uint8_t, device->drive_info.IdentifyData.nvme.ctrl.sn[2])),
                                       M_Nibble1(C_CAST(uint8_t, device->drive_info.IdentifyData.nvme.ctrl.sn[3])));
             naaDesignator[30] =
-                M_NibblesTo1ByteValue(M_Nibble0(C_CAST(uint8_t, device->drive_info.IdentifyData.nvme.ctrl.sn[3])),
+                nibbles_To_Byte(M_Nibble0(C_CAST(uint8_t, device->drive_info.IdentifyData.nvme.ctrl.sn[3])),
                                       M_Nibble1(C_CAST(uint8_t, device->drive_info.IdentifyData.nvme.ctrl.sn[4])));
             naaDesignator[31] = M_Byte0(device->drive_info.namespaceID);
         }

@@ -997,16 +997,17 @@ static eReturnValues print_sg_io_driver_status(const tDevice* device, sg_io_hdr_
         int                      rc            = 0;
         struct nvme_adapter_list nvmeAdptList;
 
-        struct dirent** namelist;
+        struct dirent** namelist = M_NULLPTR;
 
         num_devs = scandir("/dev/disks", &namelist, drive_filter, alphasort);
 
-        // free the list of names to not leak memory
-        for (int iter = 0; iter < num_devs; ++iter)
+        // Free the entries, then the array. On scandir failure (num_devs < 0) the
+        // loop runs zero iterations; safe_free_dirent_list is NULL-safe.
+        for (int iter = 0; (num_devs > 0) && (iter < num_devs); ++iter)
         {
             safe_free_dirent(&namelist[iter]);
         }
-    safe_free_dirent(M_REINTERPRET_CAST(struct dirent**, &namelist);
+        safe_free_dirent_list(&namelist);
 
 #ifdef _DEBUG
     printf("get_Device_Count : num_devs %d\n", num_devs);
@@ -1427,7 +1428,7 @@ static eReturnValues print_sg_io_driver_status(const tDevice* device, sg_io_hdr_
             nvmeIoCtx->commandCompletionData.dw0Valid        = true;
             nvmeIoCtx->commandCompletionData.dw1Reserved     = uio.comp.reserved;
             nvmeIoCtx->commandCompletionData.dw1Valid        = true;
-            nvmeIoCtx->commandCompletionData.sqIDandHeadPtr  = M_WordsTo4ByteValue(uio.comp.sqID, uio.comp.sqHdPtr);
+            nvmeIoCtx->commandCompletionData.sqIDandHeadPtr  = words_To_Uint32(uio.comp.sqID, uio.comp.sqHdPtr);
             nvmeIoCtx->commandCompletionData.dw2Valid        = true;
             nvmeIoCtx->commandCompletionData.statusAndCID    = uio.comp.cmdID | (uio.comp.phaseTag << 16) |
                                                             (uio.comp.SC << 17) | (uio.comp.SCT << 25) |
@@ -1496,7 +1497,7 @@ static eReturnValues print_sg_io_driver_status(const tDevice* device, sg_io_hdr_
             nvmeIoCtx->commandCompletionData.dw0Valid        = true;
             nvmeIoCtx->commandCompletionData.dw1Reserved     = uio.comp.reserved;
             nvmeIoCtx->commandCompletionData.dw1Valid        = true;
-            nvmeIoCtx->commandCompletionData.sqIDandHeadPtr  = M_WordsTo4ByteValue(uio.comp.sqID, uio.comp.sqHdPtr);
+            nvmeIoCtx->commandCompletionData.sqIDandHeadPtr  = words_To_Uint32(uio.comp.sqID, uio.comp.sqHdPtr);
             nvmeIoCtx->commandCompletionData.dw2Valid        = true;
             nvmeIoCtx->commandCompletionData.statusAndCID    = uio.comp.cmdID | (uio.comp.phaseTag << 16) |
                                                             (uio.comp.SC << 17) | (uio.comp.SCT << 25) |

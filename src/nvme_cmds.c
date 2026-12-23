@@ -254,7 +254,7 @@ OPENSEA_TRANSPORT_API eReturnValues nvme_Abort_Command(const tDevice* M_NONNULL 
     M_INITIALIZE_STRUCTURE(&adminCommand, sizeof(nvmeCmdCtx));
     adminCommand.commandType         = NVM_ADMIN_CMD;
     adminCommand.cmd.adminCmd.opcode = NVME_ADMIN_CMD_ABORT_CMD;
-    adminCommand.cmd.adminCmd.cdw10  = M_WordsTo4ByteValue(commandIdentifier, submissionQueueIdentifier);
+    adminCommand.cmd.adminCmd.cdw10  = words_To_Uint32(commandIdentifier, submissionQueueIdentifier);
     adminCommand.commandDirection    = XFER_NO_DATA;
     adminCommand.timeout             = DEFAULT_COMMAND_TIMEOUT;
     print_tDevice_Verbose_String(device, VERBOSITY_COMMAND_NAMES, "Sending NVMe Abort Command\n");

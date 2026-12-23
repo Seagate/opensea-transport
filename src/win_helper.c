@@ -12513,7 +12513,27 @@ static eReturnValues send_NVMe_Vendor_Unique_IO(nvmeCmdCtx* nvmeIoCtx)
     }*/
     // get the error return code
     nvmeIoCtx->commandCompletionData.commandSpecific = protocolCommand->FixedProtocolReturnData;
+    // NOTE (pre-release audit, 2026-12-18): WDK ntddstor.h (STORAGE_PROTOCOL_COMMAND docs) says
+    // FixedProtocolReturnData "may contain" the CQE DW0 value when the command *succeeds*; the
+    // success-only phrasing is not honored here - dw0Valid is set regardless of success/failure.
     nvmeIoCtx->commandCompletionData.dw0Valid        = true;
+    // NOTE (pre-release audit, 2026-12-18; behavior confirmed by past hardware testing, TJE):
+    // WDK ntddstor.h (STORAGE_PROTOCOL_COMMAND docs, ProtocolTypeNvme notes) states:
+    //   "When a command fails, the 'ErrorCode' field contains value from NVMe Completion
+    //    Queue Entry - DW3 - Status Field."
+    // The kernel returns this as a 32-bit (dword) report of the full CDW in which the CID
+    // (bits 15:0) and probably the Phase Tag (bit 16) are masked out - so the 15-bit Status
+    // Field (SC 7:0, SCT 10:8, CRD 12:11, M 13, DNR 14; NVMe 2.2 Figure 100) lands in bits
+    // 31:17 exactly as in the raw CQE (Figure 98), and the verbatim copy below places it where
+    // set_NVMe_Last_Completion()/get_NVMe_Status() expect (no shift needed - status in the
+    // high bits, CID in the low bits, confirmed working by past testing).
+    // This differs from transports that only receive the 16-bit Status Word (AIX, OpenPOWER,
+    // VMware) which rebuild DW3 via words_To_Uint32(status, 0), and from Linux sg / Jmicron
+    // which place the phase-stripped 15-bit field at bit 17 (SF << 17) - all paths converge
+    // on raw-CQE-DW3 shape with the CID zeroed by the stack.
+    // TODO (TJE): validate against a vendor unique command that is present in the NVMe
+    // Commands Supported and Effects Log, to confirm exactly which bits the kernel masks
+    // (CID, Phase Tag) when reporting ErrorCode.
     nvmeIoCtx->commandCompletionData.statusAndCID    = protocolCommand->ErrorCode;
     nvmeIoCtx->commandCompletionData.dw3Valid        = true;
     // set last command time
@@ -12789,9 +12809,9 @@ typedef union u_MSFT_NVME_STORAGE_PROTOCOL_DATA_GET_LOG_PAGE_SUB_VALUE_4
 //     {
 //         ret = SUCCESS;
 //         uint8_t bufferID = UINT8_C(0x10);//Assume host as it is most common to pull
-//         uint64_t numberOfDWords = M_WordsTo4ByteValue(M_Word0(nvmeIoCtx->cmd.adminCmd.cdw11),
+//         uint64_t numberOfDWords = words_To_Uint32(M_Word0(nvmeIoCtx->cmd.adminCmd.cdw11),
 //         M_Word1(nvmeIoCtx->cmd.adminCmd.cdw10)); uint64_t logPageOffset =
-//         M_DWordsTo8ByteValue(nvmeIoCtx->cmd.adminCmd.cdw13, nvmeIoCtx->cmd.adminCmd.cdw12);
+//         dwords_To_Uint64(nvmeIoCtx->cmd.adminCmd.cdw13, nvmeIoCtx->cmd.adminCmd.cdw12);
 //         //bool createNewSnapshot = M_ToBool(nvmeIoCtx->cmd.adminCmd.cdw10 & BIT8);
 //         if (logID == NVME_LOG_TELEMETRY_CTRL_ID)
 //         {

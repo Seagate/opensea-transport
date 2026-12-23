@@ -553,6 +553,8 @@ M_PARAM_RW(1) OPENSEA_TRANSPORT_API eReturnValues send_OFNVME_IO(nvmeCmdCtx* M_N
                     }
                 }
                 // copy back completion data
+                // CplEntry[] is the CQE verbatim (DW0..DW3), so statusAndCID = raw DW3
+                // (Status Field 31:17, Phase Tag 16, CID 15:0 per NVMe base 2.2 Figure 98).
                 nvmeIoCtx->commandCompletionData.commandSpecific = ioctl->CplEntry[0];
                 nvmeIoCtx->commandCompletionData.dw1Reserved     = ioctl->CplEntry[1];
                 nvmeIoCtx->commandCompletionData.sqIDandHeadPtr  = ioctl->CplEntry[2];

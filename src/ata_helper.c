@@ -2932,7 +2932,7 @@ OPENSEA_TRANSPORT_API eReturnValues fill_In_ATA_Drive_Info(tDevice* M_NONNULL de
         {
             lbaModeSupported = true; // workaround for some USB devices that do support lbamode as can be seen by
                                      // reading this LBA value
-            *fillMaxLba = M_WordsTo4ByteValue(le16_to_host(ident_word[60]), le16_to_host(ident_word[61]));
+            *fillMaxLba = words_To_Uint32(le16_to_host(ident_word[61]), le16_to_host(ident_word[60]));
         }
         else
         {
@@ -3070,8 +3070,8 @@ OPENSEA_TRANSPORT_API eReturnValues fill_In_ATA_Drive_Info(tDevice* M_NONNULL de
         if ((word84Valid && le16_to_host(ident_word[84]) & BIT8) ||
             (word87Valid && le16_to_host(ident_word[87]) & BIT8))
         {
-            // get the WWN
-            *fillWWN = M_WordsTo8ByteValue(le16_to_host(ident_word[108]), le16_to_host(ident_word[109]),
+            // get the WWN - one of the only big endian fields in ATA
+            *fillWWN = words_To_Uint64(le16_to_host(ident_word[108]), le16_to_host(ident_word[109]),
                                            le16_to_host(ident_word[110]), le16_to_host(ident_word[111]));
         }
         else
@@ -3104,7 +3104,7 @@ OPENSEA_TRANSPORT_API eReturnValues fill_In_ATA_Drive_Info(tDevice* M_NONNULL de
                 is_ATA_Identify_Word_Valid(le16_to_host(ident_word[102])) ||
                 is_ATA_Identify_Word_Valid(le16_to_host(ident_word[103])))
             {
-                *fillMaxLba = M_WordsTo8ByteValue(le16_to_host(ident_word[103]), le16_to_host(ident_word[102]),
+                *fillMaxLba = words_To_Uint64(le16_to_host(ident_word[103]), le16_to_host(ident_word[102]),
                                                   le16_to_host(ident_word[101]), le16_to_host(ident_word[100]));
             }
         }
@@ -3117,7 +3117,7 @@ OPENSEA_TRANSPORT_API eReturnValues fill_In_ATA_Drive_Info(tDevice* M_NONNULL de
             if ((le16_to_host(ident_word[106]) & BIT12) == BIT12)
             {
                 *fillLogicalSectorSize =
-                    M_WordsTo4ByteValue(le16_to_host(ident_word[117]), le16_to_host(ident_word[118]));
+                    words_To_Uint32(le16_to_host(ident_word[118]), le16_to_host(ident_word[117]));
                 *fillLogicalSectorSize *= 2; // convert to words to bytes
             }
             else // means that logical sector size is 512bytes
@@ -3191,7 +3191,7 @@ OPENSEA_TRANSPORT_API eReturnValues fill_In_ATA_Drive_Info(tDevice* M_NONNULL de
         // this to get the max LBA since words 100 - 103 may only contain a value of FFFF_FFFF)
         if (extendedLBAFieldValid)
         {
-            *fillMaxLba = M_WordsTo8ByteValue(le16_to_host(ident_word[233]), le16_to_host(ident_word[232]),
+            *fillMaxLba = words_To_Uint64(le16_to_host(ident_word[233]), le16_to_host(ident_word[232]),
                                               le16_to_host(ident_word[231]), le16_to_host(ident_word[230]));
         }
         if (*fillMaxLba > 0 && !device->drive_info.ata_Options.chsModeOnly)

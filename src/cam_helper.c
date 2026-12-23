@@ -2023,8 +2023,11 @@ static eReturnValues send_CAM_NVMe_IO(nvmeCmdCtx* nvmeIoCtx)
             // Fill the nvme CommandCompletionData
             nvmeIoCtx->commandCompletionData.dw0      = nvmeio->cpl.cdw0;
             nvmeIoCtx->commandCompletionData.dw1      = nvmeio->cpl.rsvd1;
-            nvmeIoCtx->commandCompletionData.dw2      = M_WordsTo4ByteValue(nvmeio->cpl.sqid, nvmeio->cpl.sqhd);
-            nvmeIoCtx->commandCompletionData.dw3      = M_WordsTo4ByteValue(nvmeio->cpl.status, nvmeio->cpl.cid);
+            nvmeIoCtx->commandCompletionData.dw2      = words_To_Uint32(nvmeio->cpl.sqid, nvmeio->cpl.sqhd);
+            // Raw CQE DW3 layout per NVMe base 2.2 Figure 98: Status Field (SF) bits 31:17, Phase Tag
+            // bit 16, CID bits 15:0. FreeBSD's cpl.status holds the completion's 16-bit status field
+            // (the upper word of DW3, SF<<1|P), so high word = status, low word = CID reproduces DW3.
+            nvmeIoCtx->commandCompletionData.dw3      = words_To_Uint32(nvmeio->cpl.status, nvmeio->cpl.cid);
             nvmeIoCtx->commandCompletionData.dw0Valid = true;
             nvmeIoCtx->commandCompletionData.dw1Valid = true;
             nvmeIoCtx->commandCompletionData.dw2Valid = true;
@@ -2141,20 +2144,21 @@ static eReturnValues send_IOCTL_NVMe_IO(nvmeCmdCtx* nvmeIoCtx)
         // Fill the nvme CommandCompletionData
         nvmeIoCtx->commandCompletionData.dw0 = pt.cpl.cdw0;
         nvmeIoCtx->commandCompletionData.dw1 = pt.cpl.rsvd1;
-        nvmeIoCtx->commandCompletionData.dw2 = M_WordsTo4ByteValue(pt.cpl.sqid, pt.cpl.sqhd);
+        nvmeIoCtx->commandCompletionData.dw2 = words_To_Uint32(pt.cpl.sqid, pt.cpl.sqhd);
         // NOTE: This ifdef may require more finite tuning using these version values:
         // https://docs.freebsd.org/en_US.ISO8859-1/books/porters-handbook/versions-11.html
 #    if IS_FREEBSD_VERSION(12, 0, 0)
         // FreeBSD 11.4 and later didn't use a structure for the status completion data, but a uint16 type which made
-        // this easy
-        nvmeIoCtx->commandCompletionData.dw3 = M_WordsTo4ByteValue(pt.cpl.status, pt.cpl.cid);
+        // this easy. High word = 16-bit status field (SF<<1|P), low word = CID, matching the raw CQE DW3
+        // layout (NVMe base 2.2 Figure 98).
+        nvmeIoCtx->commandCompletionData.dw3 = words_To_Uint32(pt.cpl.status, pt.cpl.cid);
 #    else
         // FreeBSD 11.3 or earlier with NVMe support used a structure, so we need to copy to a temp variable to get
         // around this compiler error. This is not portable, but according to the FreeBSD source tree, the change away
         // from a bitfield struct was done to support big endian FreeBSD, so this SHOULD be ok to keep like this.
         uint16_t temp = UINT16_C(0);
         safe_memcpy(&temp, sizeof(uint16_t), &pt.cpl.status, sizeof(uint16_t));
-        nvmeIoCtx->commandCompletionData.dw3 = M_WordsTo4ByteValue(temp, pt.cpl.cid);
+        nvmeIoCtx->commandCompletionData.dw3 = words_To_Uint32(temp, pt.cpl.cid);
 #    endif
         nvmeIoCtx->commandCompletionData.dw0Valid = true;
         nvmeIoCtx->commandCompletionData.dw1Valid = true;

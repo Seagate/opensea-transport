@@ -926,10 +926,10 @@ static void print_CSMI_RAID_Info(const tDevice* M_NULLABLE device, PCSMI_SAS_RAI
                                                    "\tMaximum # of RAID Types: %" CPRIu8 "\n", raidInfo->bMaxRaidTypes);
             print_tDevice_Verbose_Formatted_String(
                 device, VERBOSITY_COMMAND_VERBOSE, "\tMinimum RAID Set Blocks: %" PRIu64 "\n",
-                M_DWordsTo8ByteValue(raidInfo->ulMinRaidSetBlocks.uHighPart, raidInfo->ulMinRaidSetBlocks.uLowPart));
+                dwords_To_Uint64(raidInfo->ulMinRaidSetBlocks.uHighPart, raidInfo->ulMinRaidSetBlocks.uLowPart));
             print_tDevice_Verbose_Formatted_String(
                 device, VERBOSITY_COMMAND_VERBOSE, "\tMaximum RAID Set Blocks: %" PRIu64 "\n",
-                M_DWordsTo8ByteValue(raidInfo->ulMaxRaidSetBlocks.uHighPart, raidInfo->ulMaxRaidSetBlocks.uLowPart));
+                dwords_To_Uint64(raidInfo->ulMaxRaidSetBlocks.uHighPart, raidInfo->ulMaxRaidSetBlocks.uLowPart));
             print_tDevice_Verbose_Formatted_String(device, VERBOSITY_COMMAND_VERBOSE,
                                                    "\tMaximum Physical Drives: %" CPRIu32 "\n",
                                                    raidInfo->uMaxPhysicalDrives);
@@ -1421,7 +1421,7 @@ static void print_CSMI_RAID_Config(const tDevice* M_NULLABLE device,
                                                                config->Drives[iter].uDriveIndex);
                         print_tDevice_Verbose_Formatted_String(
                             device, VERBOSITY_COMMAND_VERBOSE, "\t\tTotal User Blocks: %" PRIu64 "\n",
-                            M_DWordsTo8ByteValue(config->Drives[iter].ulTotalUserBlocks.uHighPart,
+                            dwords_To_Uint64(config->Drives[iter].ulTotalUserBlocks.uHighPart,
                                                  config->Drives[iter].ulTotalUserBlocks.uLowPart));
                     }
                 }
