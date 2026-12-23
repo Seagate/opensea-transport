@@ -1543,7 +1543,7 @@ static void fill_Descriptor_Format_Sense_Data_Fields(const uint8_t* M_NONNULL pt
     senseFields->senseDataOverflow        = ptrSenseData[4] & BIT7;
     // now we need to loop through the returned descriptors
     for (uint32_t offset = SCSI_DESC_FORMAT_DESC_INDEX;
-            offset < SPC3_SENSE_LEN && offset < returnedLength && offset < senseDataLength;
+            offset < SPC3_SENSE_LEN && offset < returnedLength && (offset + 2) < senseDataLength;
             offset += descriptorLength + 2)
     {
         uint8_t descriptorType = ptrSenseData[offset];
@@ -1721,6 +1721,16 @@ OPENSEA_TRANSPORT_API void get_Sense_Data_Fields(const uint8_t* M_NONNULL ptrSen
     {
         uint8_t  format = ptrSenseData[0] & SENSE_DATA_FORMAT_MASK;
         M_INITIALIZE_STRUCTURE(senseFields, sizeof(senseDataFields));
+        if (ptrSenseData[0] >= 0x80 && ptrSenseData[0] <= 0x8F)
+        {
+            // Vendor-unique sense data with the valid bit set (raw byte0 0x80-0x8F
+            // masks to reserved format codes 0x00-0x0F): 0x80 would be misread as
+            // NO_SENSE_DATA with senseKey 0 (an "error" that looks like no error),
+            // and 0x81-0x8F fall through to the legacy translation. Route these to
+            // the vendor-specific case instead -- unparseable, validStructure
+            // stays false per the field's contract (only 70h-73h qualify).
+            format = SCSI_SENSE_VENDOR_SPECIFIC;
+        }
         switch (format)
         {
         case SCSI_SENSE_NO_SENSE_DATA:
@@ -2280,7 +2290,7 @@ void copy_Serial_Number(uint8_t* M_NONNULL pbuf,
         uint16_t snLen = M_BytesTo2ByteValue(pbuf[2], pbuf[3]);
         M_INITIALIZE_STRUCTURE(serialNumber, serialNumberMemLen);
         if (0 !=
-            safe_memcpy(serialNumber, serialNumberMemLen, &pbuf[4], M_Min(M_Min(snLen, serialNumberMemLen), bufferlen)))
+            safe_memcpy(serialNumber, serialNumberMemLen, &pbuf[4], M_Min(M_Min(snLen, serialNumberMemLen), bufferlen - 4)))
             M_UNLIKELY
             {
                 perror("Error copying SN to buffer");
@@ -2405,12 +2415,11 @@ M_PARAM_WO(2)
 OPENSEA_TRANSPORT_API eReturnValues scsi_Read_Capacity_Cmd_Helper(const tDevice* M_NONNULL    device,
                                                                   readCapacityData* M_NONNULL outputData)
 {
-    M_INITIALIZE_STRUCTURE(outputData, sizeof(readCapacityData));
-
     if (device == M_NULLPTR || outputData == M_NULLPTR)
     {
         return BAD_PARAMETER;
     }
+    M_INITIALIZE_STRUCTURE(outputData, sizeof(readCapacityData));
 
     if (device->drive_info.scsiVersion >= SCSI_VERSION_SPC_3)
     {
@@ -3210,9 +3219,26 @@ OPENSEA_TRANSPORT_API eSCSIVersion get_SCSI_Version_From_Raw_Inquiry(const uint8
         {
             version = SCSI_VERSION_SPC_2;
         }
+        else if (versionCode >= 0x85 && versionCode <= 0x87)
+        {
+            // Obsolete high-bit encoding, continuing the 83h=SPC / 84h=SPC-2 pattern above:
+            // 85h=SPC-3 / 86h=SPC-4 / 87h=SPC-5. Reporting the low 3 bits gives the
+            // matching enum value (5/6/7), the same approach the Linux kernel uses
+            // (inq[2] & 0x0f). Report the standard's version number, not the obsolete code.
+            version = M_STATIC_CAST(eSCSIVersion, get_bit_range_uint8(versionCode, 2, 0));
+        }
+        else if (versionCode < 0x40)
+        {
+            // SPC-x direct encodings (03h-07h, 0Dh, 0Eh) plus the reserved 00h-02h/0Fh-
+            // 03Fh values, all of which have a matching in-range enum value.
+            version = M_STATIC_CAST(eSCSIVersion, versionCode);
+        }
         else
         {
-            version = M_STATIC_CAST(eSCSIVersion, versionCode);
+            // Reserved version encodings (45h-47h, 4Dh-7Fh, 8Dh-FFh) that the
+            // SPC byte-0 version table does not map to any standard -- report
+            // "no standard claimed" for those instead of the reserved enum value.
+            version = SCSI_VERSION_NO_STANDARD;
         }
     }
     return version;
@@ -4067,7 +4093,8 @@ M_PARAM_RW(1) OPENSEA_TRANSPORT_API eReturnValues fill_In_Device_Info(tDevice* d
                 safe_free_aligned(&inq_buf);
                 return MEMORY_FAILURE;
             }
-            if (0 != safe_memcpy(supportedVPDPages, supportedVPDPagesLength, &inq_buf[4], supportedVPDPagesLength))
+            if (0 != safe_memcpy(supportedVPDPages, supportedVPDPagesLength, &inq_buf[4], 
+                M_Min(supportedVPDPagesLength, INQ_RETURN_DATA_LENGTH - 4)))
             {
                 perror("Error copying supported VPD pages from inquiry data.");
             }
