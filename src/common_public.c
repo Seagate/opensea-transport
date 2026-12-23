@@ -1176,6 +1176,7 @@ OPENSEA_TRANSPORT_API size_t load_Bin_Buf(const char* M_NONNULL filename, void* 
     if (SEC_FILE_SUCCESS != secure_Read_File(fp, myBuf, bufSize, sizeof(uint8_t), bufSize, &bytesRead))
     {
         print_str("Error reading file into memory\n");
+        bytesRead = SIZE_T_C(0);
     }
     if (SEC_FILE_SUCCESS != secure_Close_File(fp))
     {
@@ -1389,6 +1390,10 @@ OPENSEA_TRANSPORT_API eReturnValues get_Devs_For_Scan_And_Print(unsigned int    
     uint32_t deviceCount    = UINT32_C(0);
     uint64_t getCountFlags  = UINT64_C(0);
     uint64_t getDeviceflags = FAST_SCAN;
+    if (numberOfDevices != M_NULLPTR)
+    {
+        *numberOfDevices = UINT32_C(0);
+    }
     if (flags & AGRESSIVE_SCAN)
     {
         getCountFlags |= BUS_RESCAN_ALLOWED;
@@ -3638,10 +3643,19 @@ OPENSEA_TRANSPORT_API uint64_t align_LBA(const tDevice* M_NONNULL device, uint64
     uint16_t logicalPerPhysical = get_Logical_Sectors_Per_Physical_Sector(device);
     if (logicalPerPhysical > 1)
     {
-        // make sure the incoming LBA is aligned to the start of the physical sector it is in
-        uint64_t tempLBA = LBA / C_CAST(uint64_t, logicalPerPhysical);
-        tempLBA *= C_CAST(uint64_t, logicalPerPhysical);
-        LBA = tempLBA - get_Device_Sector_Alignment(device);
+        // Align down to the start of the physical sector containing LBA.  Physical
+        // sector boundaries start at the Lowest Aligned Logical Block (LALB, stored in
+        // sectorAlignment) and repeat every logicalPerPhysical blocks, so the boundary
+        // at or below LBA is:  LALB + floor((LBA - LALB) / Lps) * Lps.
+        // The old form "floor(LBA/Lps)*Lps - LALB" is only equivalent when LALB == 0
+        // (the common case, where it still matches exactly) and mis-aligns/underflows
+        // when LALB != 0.  LBAs that precede LALB fall in a pre-alignment region that
+        // is not part of any physical sector, so return them unchanged.
+        uint64_t lalb = get_Device_Sector_Alignment(device);
+        if (LBA >= lalb)
+        {
+            LBA = lalb + ((LBA - lalb) / C_CAST(uint64_t, logicalPerPhysical) * C_CAST(uint64_t, logicalPerPhysical));
+        }
     }
     return LBA;
 }
@@ -3659,6 +3673,13 @@ OPENSEA_TRANSPORT_API eReturnValues remove_Duplicate_Devices(tDevice* M_NONNULL 
     if (deviceList == M_NULLPTR || numberOfDevices == M_NULLPTR)
     {
         return BAD_PARAMETER;
+    }
+
+    // Fewer than 2 devices can never contain a duplicate pair (also avoids the
+    // uint32 underflow of *numberOfDevices - 1 in the loop bound below).
+    if (*numberOfDevices < UINT32_C(2))
+    {
+        return SUCCESS;
     }
 
     /*
@@ -3682,8 +3703,7 @@ OPENSEA_TRANSPORT_API eReturnValues remove_Duplicate_Devices(tDevice* M_NONNULL 
                 (safe_strlen((deviceList + j)->drive_info.serialNumber) > SIZE_T_C(0)))
             {
                 sameSlNo =
-                    (strncmp((deviceList + i)->drive_info.serialNumber, (deviceList + j)->drive_info.serialNumber,
-                             safe_strlen((deviceList + i)->drive_info.serialNumber)) == SIZE_T_C(0));
+                    (strcmp((deviceList + i)->drive_info.serialNumber, (deviceList + j)->drive_info.serialNumber) == SIZE_T_C(0));
             }
 
             if (sameSlNo)
@@ -3828,14 +3848,17 @@ OPENSEA_TRANSPORT_API bool is_Removable_Media(const tDevice* M_NONNULL device)
 
     if (get_Device_InterfaceType(device) == IDE_INTERFACE)
     {
-        if (get_Device_DriveType(device) == UNKNOWN_DRIVE || get_Device_DriveType(device) == FLASH_DRIVE ||
+        if (get_Device_DriveType(device) == FLASH_DRIVE ||
             get_Device_DriveType(device) == ATAPI_DRIVE || get_Device_MediaType(device) == MEDIA_OPTICAL ||
             get_Device_MediaType(device) == MEDIA_SSM_FLASH || get_Device_MediaType(device) == MEDIA_TAPE ||
-            get_Device_MediaType(device) == MEDIA_UNKNOWN ||
             (is_ATA_Identify_Word_Valid(le16_to_host(device->drive_info.IdentifyData.ata.Word000)) &&
              le16_to_host(device->drive_info.IdentifyData.ata.Word000) & BIT7))
         {
             result = true;
+        }
+        else if (get_Device_DriveType(device) == UNKNOWN_DRIVE || get_Device_MediaType(device) == MEDIA_UNKNOWN)
+        {
+            result = false;
         }
     }
     else if (get_Device_InterfaceType(device) == SCSI_INTERFACE)
@@ -4185,7 +4208,7 @@ OPENSEA_TRANSPORT_API M_PURE_FUNC uint16_t get_Logical_Sectors_Per_Physical_Sect
 {
     if (device != M_NULLPTR)
     {
-        if (device->drive_info.devicePhyBlockSize == 0)
+        if (device->drive_info.deviceBlockSize == 0 || device->drive_info.devicePhyBlockSize == 0)
         {
             return UINT16_C(1); // avoid division by zero
         }
@@ -4255,7 +4278,8 @@ get_Child_Logical_Sectors_Per_Physical_Sector(const tDevice* M_NONNULL device) M
 {
     if (device != M_NULLPTR && device->drive_info.bridge_info.isValid)
     {
-        if (device->drive_info.bridge_info.childDevicePhyBlockSize == 0)
+        if (device->drive_info.bridge_info.childDevicePhyBlockSize == 0 
+            || device->drive_info.bridge_info.childDeviceBlockSize == 0)
         {
             return UINT16_C(1); // avoid division by zero
         }
@@ -5263,6 +5287,10 @@ OPENSEA_TRANSPORT_API int print_tDevice_Data_Buffer(const tDevice* M_NONNULL dev
     }
     if (device->deviceVerbosity >= verboseLevel)
     {
+        if (device->verboseOutputStream == M_NULLPTR)
+        {
+            set_tDevice_Verbose_Output_Stream(M_CONST_CAST(tDevice*, device), stdout);
+        }
         write_Data_Buffer(device->verboseOutputStream, buffer, bufferLen, showPrintableASCII);
     }
     return 0;
