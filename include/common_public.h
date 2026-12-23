@@ -5078,6 +5078,7 @@ typedef errno_t lasterror_t; // errno in POSIX OSs
     //! Each byte shall be added with eight-bit unsigned arithmetic and overflow shall be ignored. The sum of all 512
     //! bytes of the data structure shall be zero.
     //
+    //! \deprecated Use the checksum functions in ata_helper_func.h instead
     //  Entry:
     //!   \param[in, out] pBuf = uint8_t buffer to perform checksum on
     //!   \param[in] blockSize = uint32_t block size
