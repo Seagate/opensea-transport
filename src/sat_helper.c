@@ -3123,10 +3123,11 @@ static eReturnValues translate_Device_Identification_VPD_Page_83h(const tDevice*
     if (is_ATA_Identify_Word_Valid_With_Bits_14_And_15(le16_to_host(device->drive_info.IdentifyData.ata.Word087)) &&
         le16_to_host(device->drive_info.IdentifyData.ata.Word087) & BIT8) // NAA and SCSI Name String
     {
-        uint64_t wwn = M_WordsTo8ByteValue(le16_to_host(device->drive_info.IdentifyData.ata.Word108),
+        // one of the only ATA fields in big endian
+        uint64_t wwn = words_To_Uint64(le16_to_host(device->drive_info.IdentifyData.ata.Word108),
                                            le16_to_host(device->drive_info.IdentifyData.ata.Word109),
                                            le16_to_host(device->drive_info.IdentifyData.ata.Word110),
-                                           device->drive_info.IdentifyData.ata.Word111);
+                                           le16_to_host(device->drive_info.IdentifyData.ata.Word111));
 #define SAT_SCSI_NAME_STRING_LENGTH 21
         DECLARE_ZERO_INIT_ARRAY(char, scsiNameString, SAT_SCSI_NAME_STRING_LENGTH);
         naaDesignatorLength = 12;
@@ -4548,7 +4549,7 @@ static eReturnValues translate_SCSI_Read_Capacity_Command(const tDevice* device,
             // word 117 is only valid when word 106 bit 12 is set
             if ((le16_to_host(ident_word[106]) & BIT12) == BIT12)
             {
-                logicalSectorSize = M_WordsTo4ByteValue(le16_to_host(ident_word[118]), le16_to_host(ident_word[117]));
+                logicalSectorSize = words_To_Uint32(le16_to_host(ident_word[118]), le16_to_host(ident_word[117]));
                 logicalSectorSize *= 2; // convert to words to bytes
             }
             else // means that logical sector size is 512bytes
