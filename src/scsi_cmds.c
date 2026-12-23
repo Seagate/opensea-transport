@@ -686,7 +686,7 @@ static eSCSICmdSupport is_SCSI_Operation_Code_Supported_InqDT(const tDevice* M_N
                 // Set return code. The enum is setup to exactly match the values in the support field
                 cmdsupport                  = M_STATIC_CAST(eSCSICmdSupport, get_bit_range_uint8(inqDT[1], 2, 0));
                 request->cdbUsageDataLength = inqDT[5];
-                if (0 != safe_memcpy(request->cdbUsageData, CDB_LEN_MAX, &inqDT[6], inqDT[5]))
+                if (0 != safe_memcpy(request->cdbUsageData, CDB_LEN_MAX, &inqDT[6], M_Min(UINT8_MAX - 6, inqDT[5])))
                 {
                     perror("Error copying CDB usage data");
                     safe_free_aligned(&inqDT);
@@ -826,7 +826,7 @@ static bool check_inq_cmddt(tDevice* M_NONNULL device)
         }
         safe_free_aligned(&inqDT);
     }
-    return cmddtSupported = true;
+    return cmddtSupported;
 }
 
 OPENSEA_TRANSPORT_API eSCSICmdSupport is_SCSI_Operation_Code_Supported(const tDevice* M_NONNULL        device,
@@ -2226,7 +2226,10 @@ OPENSEA_TRANSPORT_API eReturnValues scsi_Report_Identifying_Information(const tD
     cdb[CDB_7]              = M_Byte2(allocationLength);
     cdb[CDB_8]              = M_Byte1(allocationLength);
     cdb[CDB_9]              = M_Byte0(allocationLength);
-    cdb[CDB_10]             = (identifyingInformationType & 0x7F) >> 1;
+    // SPC-5 6.31 Table 245/246: IDENTIFYING INFORMATION TYPE = 7-bit field in b10
+    // bits 7:1 (b10 bit 0 = Restricted). Same layout as SET IDENTIFYING
+    // INFORMATION, hence type << 1 with bit 0 left reserved.
+    cdb[CDB_10]             = C_CAST(uint8_t, identifyingInformationType << 1);
     cdb[CDB12_CONTROL]      = 0;
 
     // send the command
@@ -5137,11 +5140,11 @@ OPENSEA_TRANSPORT_API eReturnValues scsi_Reset_Write_Pointers(const tDevice* M_N
 {
     if (all)
     {
-        return scsi_Zone_Management_Out_Std_Format_CDB(device, ZM_ACTION_CLOSE_ZONE, 0, 0, true, 0, 0, 0);
+        return scsi_Zone_Management_Out_Std_Format_CDB(device, ZM_ACTION_RESET_WRITE_POINTERS, 0, 0, true, 0, 0, 0);
     }
     else
     {
-        return scsi_Zone_Management_Out_Std_Format_CDB(device, ZM_ACTION_CLOSE_ZONE, zoneID, zoneCount, false, 0, 0, 0);
+        return scsi_Zone_Management_Out_Std_Format_CDB(device, ZM_ACTION_RESET_WRITE_POINTERS, zoneID, zoneCount, false, 0, 0, 0);
     }
 }
 
@@ -5546,7 +5549,7 @@ OPENSEA_TRANSPORT_API eReturnValues scsi_Persistent_Reserve_Out(const tDevice* M
     // set the service action
     cdb[CDB_1] = get_bit_range_uint8(serviceAction, 4, 0);
     // scope & type
-    cdb[CDB_2] = M_NibblesTo1ByteValue(M_Nibble0(scope), M_Nibble0(type));
+    cdb[CDB_2] = nibbles_To_Byte(M_Nibble0(scope), M_Nibble0(type));
     // reserved
     cdb[CDB_3] = RESERVED;
     cdb[CDB_4] = RESERVED;
